@@ -22,7 +22,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test --experimental-test-isolation=none test/",
+    "test": "node --test --experimental-test-isolation=none \"test/*.test.js\"",
     "check": "node --check lib/core.js && node --check lib/text.js && node --check lib/host-runtime.js && node --check lib/schema.js && node --check lib/index.js && node --check lib/client.js",
     "pack": "npm pack --dry-run"
   },

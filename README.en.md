@@ -141,7 +141,7 @@ Invalid values fall back to defaults per field and never prevent the plugin from
 ## Development and testing
 
 ```bash
-npm test         # node --test --experimental-test-isolation=none test/
+npm test         # node --test --experimental-test-isolation=none "test/*.test.js"
 npm run check    # node --check each module under lib/
 npm run pack     # npm pack --dry-run preview of published contents
 ```

@@ -141,7 +141,7 @@ flowchart LR
 ## 开发与测试
 
 ```bash
-npm test         # node --test --experimental-test-isolation=none test/
+npm test         # node --test --experimental-test-isolation=none "test/*.test.js"
 npm run check    # 逐个 node --check lib/ 下的模块
 npm run pack     # npm pack --dry-run 预览发布内容
 ```
