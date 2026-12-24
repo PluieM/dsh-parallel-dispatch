@@ -20,6 +20,14 @@ jobs:
     timeout-minutes: 20
     env:
       REF_NAME: ${{ gitea.ref_name }}
+      # npm 网络重试参数：提高对 registry 连接重置（ECONNRESET）等瞬断的容忍度，
+      # 并降低并发 socket 数避免 runner 出口带宽受限时自我拥塞。
+      NPM_CONFIG_FETCH_RETRIES: '5'
+      NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '5000'
+      NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '60000'
+      NPM_CONFIG_FETCH_RETRY_FACTOR: '2'
+      NPM_CONFIG_FETCH_TIMEOUT: '120000'
+      NPM_CONFIG_MAXSOCKETS: '4'
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -33,8 +41,25 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       # 本项目没有运行时第三方依赖；peerDependencies 中的 @deepseek-ai/schemastery 仅测试需要，npm install 会一并安装。
+      # Gitea runner 出口偶发 ECONNRESET：在 npm 自带 fetch 重试之外再做有限次整体退避重试，仍失败则明确报错退出（不掩盖持续故障）。
       - name: 安装依赖
-        run: npm install --no-audit --no-fund --no-package-lock
+        run: |
+          set -u
+          attempt=1
+          max_attempts=3
+          while true; do
+            if npm install --no-audit --no-fund --no-package-lock; then
+              break
+            fi
+            if [ "${attempt}" -ge "${max_attempts}" ]; then
+              echo "npm install 连续 ${max_attempts} 次失败，放弃（请检查 runner 到 registry.npmjs.org 的网络与代理设置）。" >&2
+              exit 1
+            fi
+            wait_seconds=$((attempt * 15))
+            echo "npm install 第 ${attempt} 次失败，${wait_seconds} 秒后重试（最多 ${max_attempts} 次）……" >&2
+            sleep "${wait_seconds}"
+            attempt=$((attempt + 1))
+          done
 
       - name: 语法检查
         run: npm run check
@@ -73,16 +98,25 @@ jobs:
           fi
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
-          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+          set +e
+          view_out=$(npm view "${name}@${version}" version --fetch-retries=3 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=60000 --fetch-timeout=120000 2>&1)
+          view_code=$?
+          set -e
+          if [ "${view_code}" -eq 0 ]; then
             echo "npm 上已存在 ${name}@${version}，跳过发布（重跑幂等）。"
-          else
+          elif printf '%s' "${view_out}" | grep -qE 'E404|404 Not Found|404 Not found|is not in this registry'; then
             # 预发布版本使用 next 标签，不占用 latest
             case "${version}" in
               *-*) dist_tag="next" ;;
               *) dist_tag="latest" ;;
             esac
             npm publish --access public --tag "${dist_tag}"
+          else
+            echo "查询 ${name}@${version} 是否已发布失败（退出码 ${view_code}），不尝试发布：" >&2
+            printf '%s\n' "${view_out}" >&2
+            exit 1
           fi
+
       - name: 创建 Gitea Release 并上传 tarball
         if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
         env:
