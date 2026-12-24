@@ -1,0 +1,177 @@
+# dsh-parallel-dispatch
+
+面向 DeepSeek Harness（DSH）根代理的并行派发观测、提醒与可选门禁插件。
+
+在收到需要并行处理的长任务时，根代理常常沿惯性一路串行调用工具，而不是把互不依赖的子任务分派给子代理。`dsh-parallel-dispatch` 在插件层把这件事从「提示词里的一条规则」变成运行时机制：统计根代理连续做了多少工作调用而不派发，达到阈值时在下一步注入提醒，并可选地拦截后续调用直到完成派发。
+
+## 功能概览
+
+| 层 | 生效方式 | 默认 |
+|---|---|---|
+| 观测 | 监听 `agent/pre-step` 与 `tools/post-execute`，在内存中统计步数与工作调用数，不改变任何工具结果 | 开（`enabled: true`） |
+| 提醒 | 在 `agent/pre-step` 的决策末尾追加一条 user-role 通知，说明当前计数、判据与可执行的下一步 | 开（`mode: remind`） |
+| 门禁 | 在 `tools/pre-execute` 对根代理的非豁免调用返回 `deny` 及可读理由，促使先派发子代理 | 关（`mode: gate` 才开） |
+
+- 只对根代理生效：`session.header.origin === 'subagent'` 的子代理会话既不会收到提醒，也不会被拒绝。
+- 不依赖模型写任何标记或 todo；判据完全来自宿主事件（工具调用名、步数、turn 切换）。
+- 不引入第三方运行时依赖（仅使用宿主提供的 `@deepseek-ai/schemastery` 做配置 schema），不修改 DSH 源码，不修改 `AGENTS.md`。
+
+## 工作流程
+
+```mermaid
+flowchart LR
+  A["根代理调用工具"] --> B["tools/post-execute 计数"]
+  B -->|未派发且达到阈值| C["agent/pre-step 注入 user-role 提醒"]
+  C -->|mode: gate| D["tools/pre-execute 拒绝非豁免调用"]
+  D -->|每 turn 拒绝达上限| E["放行并仅保留提醒"]
+  B -->|观察到成功的 subagent 调用| F["本轮不再提醒、不再拒绝"]
+```
+
+### 计数规则
+
+- 统计范围：根代理经 `tools/post-execute` 且最终决策为 `accept`、未取消的调用。
+- `workCalls`：叶子工作调用数。顶层 `run_code` 容器本身不计，其内部嵌套的工具调用逐个计数；`exemptTools` 中的工具不计。
+- `steps`：`agent/pre-step` 确认进入执行的模型步数，每次加一。
+- `dispatched`：仅当成功（`result.isError !== true`）的 `subagent` 或 `subagent_fork` 调用被观察到时置真；`team_task_create` 只豁免计数，不视为已派发。
+- 被本插件拒绝的调用即使仍会进入 `tools/post-execute`，也会按 `callId` 跳过计数，不会放大 `workCalls`。
+- 新一轮：turn 变化或出现新的真实用户消息时重置全部本轮统计与冷却。
+- 工具名先归一化（取最后一个 `.` 之后的裸名）再与豁免名单比较。
+
+### 提醒层（默认）
+
+满足以下全部条件时，在下一步 `agent/pre-step` 的 `decision.messages` 末尾追加一条用户角色消息：
+
+- `enabled` 为真且 `mode` 不是 `off`；
+- 本轮尚未派发（`!dispatched`）；
+- 本轮提醒次数小于 `maxPromptsPerTurn`；
+- 距上次提醒至少经过 `thresholds.cooldownSteps` 步；
+- `workCalls >= thresholds.workCalls` 或 `steps >= thresholds.steps`。
+
+消息结构：`{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`，递归冻结，`summary` 不超过 120 字。内置提醒正文为 5 行中文，覆盖判据要点、四步派发方法与本轮剩余提醒次数。
+
+### 门禁层（`mode: gate`）
+
+同时在以下条件满足时，对根代理的调用返回 `{ kind: 'deny', reason }`：
+
+- `enabled` 为真、`mode === 'gate'` 且 `maxDeniesPerTurn > 0`；
+- 调用来自根代理会话且工具名不在 `exemptTools` 中；
+- 不是顶层 `run_code` 容器（顶层 `run_code` 永不拒绝，否则根代理无法调用任何工具）；
+- 本轮尚未派发，且 `workCalls >= thresholds.workCalls`；
+- 本轮拒绝次数尚未达到 `maxDeniesPerTurn`。
+
+拒绝理由为三段式：当前计数事实、可立即执行的派发动作、例外情形与「本次调用未执行」。达到每 turn 拒绝上限后自动放行，仅保留提醒层，避免反复撞墙。
+
+## 安装
+
+要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。
+
+### 通过 DSH 插件管理器
+
+在 DSH 的插件管理页面添加插件，或在会话中调用插件管理器的 `install_bundle`，目标填写本包的 npm 名称或本地 tarball 的绝对路径。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
+
+### 手动安装（本地目录或 tarball）
+
+1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.1.0.tgz`）。
+2. 在目标 profile 的 `package.json` 的 `dependencies` 中加入 `"dsh-parallel-dispatch": "file:<tarball 或仓库的绝对路径>"`。
+3. 把 `dsh-parallel-dispatch` 加入同文件的 `dsh.profile.bundles` 数组。
+4. 在 profile 目录执行 `pnpm install`，然后重载 profile 或重启 DSH。
+
+卸载：从 `dependencies` 与 `dsh.profile.bundles` 中移除该包，在 profile 的 `cordis.patch.yml` 中删除对应覆盖行（如有），执行 `pnpm install` 并重载。
+
+## 配置
+
+### 在插件页配置
+
+在 DSH 的**插件**页面打开 `dsh-parallel-dispatch` 所在组合包的详情，点击该行的**配置**控件即可打开本插件的配置表单（入口只在插件页，不在「设置」页）。表单支持编辑：
+
+- 运行模式 `mode`（`remind`、`gate` 或 `off`）；
+- 触发阈值 `thresholds.workCalls`、`thresholds.steps`、`thresholds.cooldownSteps`；
+- 每轮上限 `maxPromptsPerTurn`、`maxDeniesPerTurn`；
+- 豁免工具 `exemptTools`（每行填写一个工具名）；
+- 自定义文案 `reminderText`、`denyReasonTemplate`（留空使用内置模板）。
+
+保存后配置通过热更新引用即时生效（从其他模式切到 `gate` 或修改 `maxDeniesPerTurn` 使门禁从无到有的情况除外，见下文热更新边界）。`enabled` 总开关不在表单中，请在 YAML 中修改，或使用插件行上的开关启停整个插件。
+
+### 配置文件
+
+默认配置随 bundle 的 `cordis.patch.yml` 下发，可在 profile 的 `cordis.patch.yml` 中覆盖：
+
+```yaml
+- id: dsh-parallel-dispatch
+  name: dsh-parallel-dispatch
+  config:
+    enabled: true
+    mode: remind
+    thresholds:
+      workCalls: 8
+      steps: 8
+      cooldownSteps: 4
+    maxPromptsPerTurn: 2
+    maxDeniesPerTurn: 3
+```
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `enabled` | boolean | `true` | 总开关；为 `false` 时不计数、不注入、不拒绝 |
+| `mode` | `remind` \| `gate` \| `off` | `remind` | 提醒 / 提醒加门禁 / 只计数调试 |
+| `thresholds.workCalls` | 整数 `≥1` | `8` | 非豁免工作调用数触发阈值（提醒与门禁共用） |
+| `thresholds.steps` | 整数 `≥1` | `8` | 模型步数触发阈值（独立兜底，仅提醒用） |
+| `thresholds.cooldownSteps` | 整数 `≥0` | `4` | 两次提醒之间的最小步数间隔 |
+| `maxPromptsPerTurn` | 整数 `1..10` | `2` | 每 turn 最多注入提醒次数 |
+| `maxDeniesPerTurn` | 整数 `0..10` | `3` | 每 turn 最多拒绝次数；`0` 等于关闭门禁 |
+| `exemptTools` | string[] | 见下 | 不计数也不拦截的工具；空数组或非字符串数组回退默认名单 |
+| `reminderText` | string | 内置中文模板 | 自定义提醒正文，`{{workCalls}}` `{{steps}}` `{{remaining}}` |
+| `denyReasonTemplate` | string | 内置三段式模板 | 自定义拒绝理由，`{{workCalls}}` `{{steps}}` `{{tool}}` |
+
+默认 `exemptTools`：`subagent`、`subagent_fork`、`list_agents`、`wait_agent`、`send_message`、`team_task_create`、`team_task_get`、`team_task_list`、`team_task_update`、`skill`、`ask_user_question`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`compress`。
+
+非法配置值逐项回退默认，不会导致插件无法加载。
+
+### 热更新边界
+
+- `enabled`、`mode`、`thresholds.*`、`maxPromptsPerTurn`、`maxDeniesPerTurn`、`exemptTools` 与文案字段每次事件处理时重新读取，即时生效。
+- 门禁钩子只在启动应用插件时满足 `enabled && mode === 'gate' && maxDeniesPerTurn > 0` 才注册。从 `remind` 或 `off` 切到 `gate`（或 `maxDeniesPerTurn` 由 0 改为正值）需要修改配置并重载插件实例；反向切回即时生效。
+- 图形配置页只注册在插件页（`plugins.row.config`），不提供「设置」页入口；未安装客户端或需要修改 `enabled` 时仍可使用 YAML 配置。
+
+## 与其它插件共存
+
+- 多个插件同时使用 `tools/pre-execute` 时按加载顺序组成 waterfall。若与其它派发类门禁插件同时启用，建议只保留一个为 `gate`，其余设为 `remind`。
+- 提醒正文与拒绝理由中的阈值、例外清单是静态文本；若调整了工作区规则或阈值配置，请同步更新对应文案配置。
+
+## 开发与测试
+
+```bash
+npm test         # node --test --experimental-test-isolation=none test/
+npm run check    # 逐个 node --check lib/ 下的模块
+npm run pack     # npm pack --dry-run 预览发布内容
+```
+
+- 发布：向 Gitea 推送 `v*` 标签会触发 `.gitea/workflows/publish.yml`，依次校验、测试、打包、发布到 npm 并创建同名 Gitea Release；触发方式、Secrets 与发布步骤见 [Gitea Actions 发布工作流](.gitea/workflows/README.md)。
+- `test/core.test.js`（31 个用例）：配置归一化、阈值与冷却、派发判定、turn 重置、`deniedCallIds`、门禁条件、文案行数与占位符。
+- `test/index.test.js`（16 个用例）：以假 `ctx` 模拟 `agent/pre-step`、`tools/pre-execute`、`tools/post-execute`，验证消息注入、门禁拒绝、热更新与子代理隔离。
+- `test/schema.test.js`（8 个用例）：schemastery 配置 schema 默认值、volatile 引用解包与热更新、入口导出与 `settings.configure({ auto: false })`、包清单声明。
+- `test/client.test.js`（46 个用例）：浏览器端 bundle 注册（仅 `plugins.row.config`，不注册 `settings.section`）、草稿归一化与校验、React 表单渲染与保存载荷。
+- 当前 101 个用例全部通过。Host 侧已在 DSH 0.3.0-rc.4 上完成真实会话验证：提醒在达到阈值后注入，随后出现 `subagent` 调用；子代理会话未观察到注入。
+
+模块组成：
+
+- `lib/core.js`：纯状态机与配置归一化（含 volatile 配置解包，无 I/O，不依赖宿主）。
+- `lib/text.js`：内置提醒正文、拒绝理由模板与占位符替换。
+- `lib/host-runtime.js`：本地 `createUserMessage`、`deepFreeze` 等运行时适配。
+- `lib/schema.js`：基于 `@deepseek-ai/schemastery` 的配置 schema（除 `enabled` 外可热更新）。
+- `lib/index.js`：Host 入口，导出配置 schema，注册事件钩子并按配置决定是否注册门禁。
+- `lib/client.js`：浏览器端配置表单（惰性 CJS bundle，由宿主模块加载器加载）。
+- `locale/`、`icon.svg`：插件页行元数据与图标。
+
+## 已知限制
+
+- 插件不解析任务语义，无法判断「是否真的存在可并行的子任务」；它只是基于计数提醒并给出门禁，例外判断仍由模型与用户负责。
+- 统计只看当前会话的内存状态，不跨会话、不落盘。
+- 门禁只按 `workCalls` 阈值触发，不按 `steps`；门禁触发后若模型仍不派发，每 turn 达到 `maxDeniesPerTurn` 即放行，属于教学式纠正而非硬阻断。
+- 默认豁免名单覆盖派发与协作工具、timeline 规划工具（`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`）与上下文压缩工具 `compress`，内置文案以 DSH 常用工具名为准；宿主新增派发或控制面工具时需要自行加入 `exemptTools`。DSH 内置的 `compact` 是用户斜杠命令而非模型工具，不在名单内。
+- 空数组 `exemptTools: []` 不被视为合法配置，会回退到默认名单；不支持「所有工具都计数」的用法。
+- 不自动创建子代理，不改变 DSH 工具可见性。
+
+## 许可证
+
+[MIT](LICENSE)，详见 [LICENSE](LICENSE)。

@@ -1,0 +1,14 @@
+# dsh-parallel-dispatch 的 Loader 行：作为 bundle 被 profile 加载时插入本插件。
+# 默认 remind 模式只注入提醒不阻断；mode: gate 需改配置并重载插件实例。
+- insert:
+    - id: dsh-parallel-dispatch
+      name: dsh-parallel-dispatch
+      config:
+        enabled: true
+        mode: remind
+        thresholds:
+          workCalls: 8
+          steps: 8
+          cooldownSteps: 4
+        maxPromptsPerTurn: 2
+        maxDeniesPerTurn: 3

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Parallel dispatch",
+    "description": "Dispatch observation and reminders for root agents. The default remind mode injects parallel-dispatch reminders at thresholds; gate mode can deny undispatched tool calls; off disables both."
+  }
+}

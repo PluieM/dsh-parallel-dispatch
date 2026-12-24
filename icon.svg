@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Parallel dispatch">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 32h10"/>
+    <path d="M30 32c7 0 7-12 14-12"/>
+    <path d="M30 32h14"/>
+    <path d="M30 32c7 0 7 12 14 12"/>
+  </g>
+  <circle cx="20" cy="32" r="5" fill="#ffffff"/>
+  <circle cx="47" cy="20" r="5" fill="#ffffff"/>
+  <circle cx="47" cy="32" r="5" fill="#ffffff"/>
+  <circle cx="47" cy="44" r="5" fill="#ffffff"/>
+</svg>

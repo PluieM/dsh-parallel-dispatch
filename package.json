@@ -1,0 +1,54 @@
+{
+  "name": "dsh-parallel-dispatch",
+  "version": "0.1.0",
+  "description": "提高并行度：面向根代理的派发观测、user-role 提醒与可选 pre-execute 门禁 Host 插件",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./core": "./lib/core.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test --experimental-test-isolation=none test/",
+    "check": "node --check lib/core.js && node --check lib/text.js && node --check lib/host-runtime.js && node --check lib/schema.js && node --check lib/index.js && node --check lib/client.js",
+    "pack": "npm pack --dry-run"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": []
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.18.5 <4.0.0"
+  },
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.3.0-rc.4 <0.4.0"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "parallel-dispatch",
+    "subagent",
+    "dispatch"
+  ],
+  "author": "dsh-parallel-dispatch contributors",
+  "license": "MIT"
+}
