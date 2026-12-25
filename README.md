@@ -63,20 +63,44 @@ flowchart LR
 
 ## 安装
 
-要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。
+要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。当前最新版本：`0.1.1`（[npm](https://www.npmjs.com/package/dsh-parallel-dispatch)）。
 
-### 通过 DSH 插件管理器
+### 通过 DSH 插件管理器（推荐）
 
-在 DSH 的插件管理页面添加插件，或在会话中调用插件管理器的 `install_bundle`，目标填写本包的 npm 名称或本地 tarball 的绝对路径。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
+在 DSH 的**插件**页面添加插件（来源选 npm 或市场），或让会话中调用插件管理器的 `install_bundle`，目标填写包名 `dsh-parallel-dispatch`（可带版本号，如 `dsh-parallel-dispatch@0.1.1`）。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
 
-### 手动安装（本地目录或 tarball）
+### 在 profile 中手动安装（npm）
 
-1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.1.0.tgz`）。
+1. 在 DSH 的 profile 目录（如 `~/.dsh/profiles/desktop`）执行：
+
+   ```bash
+   pnpm add dsh-parallel-dispatch
+   ```
+
+   （或 `npm install dsh-parallel-dispatch`；DSH 自带 pnpm，推荐 `pnpm add`。）
+2. 把 `dsh-parallel-dispatch` 加入该目录 `package.json` 的 `dsh.profile.bundles` 数组（若上一步用插件管理器安装，这一步已自动完成）。
+3. 重载 profile 或重启 DSH。
+
+### 预发布版本
+
+预发布版本（如 `0.2.0-rc.1`）发布在 npm 的 `next` 标签下，不占用 `latest`：
+
+```bash
+pnpm add dsh-parallel-dispatch@next
+# 或指定版本：pnpm add dsh-parallel-dispatch@0.2.0-rc.1
+```
+
+### 从源码或本地 tarball 安装（开发调试）
+
+1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.1.1.tgz`）。
 2. 在目标 profile 的 `package.json` 的 `dependencies` 中加入 `"dsh-parallel-dispatch": "file:<tarball 或仓库的绝对路径>"`。
 3. 把 `dsh-parallel-dispatch` 加入同文件的 `dsh.profile.bundles` 数组。
 4. 在 profile 目录执行 `pnpm install`，然后重载 profile 或重启 DSH。
 
-卸载：从 `dependencies` 与 `dsh.profile.bundles` 中移除该包，在 profile 的 `cordis.patch.yml` 中删除对应覆盖行（如有），执行 `pnpm install` 并重载。
+### 卸载
+
+从 `dependencies` 与 `dsh.profile.bundles` 中移除该包，在 profile 的 `cordis.patch.yml` 中删除对应覆盖行（如有），执行 `pnpm install` 并重载。
+
 
 ## 配置
 

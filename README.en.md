@@ -63,20 +63,44 @@ The reason is a three-part message: factual counts, an immediately actionable di
 
 ## Installation
 
-Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`).
+Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`). Latest version: `0.1.1` ([npm](https://www.npmjs.com/package/dsh-parallel-dispatch)).
 
-### Via the DSH plugin manager
+### Via the DSH plugin manager (recommended)
 
-Add the plugin from the DSH plugin manager page, or call the plugin manager's `install_bundle` in a session with the npm package name or the absolute path of a local tarball. It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
+Add the plugin from the DSH **Plugins** page (source: npm or a market), or call the plugin manager's `install_bundle` in a session with the package name `dsh-parallel-dispatch` (optionally pinned, e.g. `dsh-parallel-dispatch@0.1.1`). It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
 
-### Manual installation (local directory or tarball)
+### Manual installation in a profile (npm)
 
-1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.1.0.tgz`).
+1. In the DSH profile directory (e.g. `~/.dsh/profiles/desktop`) run:
+
+   ```bash
+   pnpm add dsh-parallel-dispatch
+   ```
+
+   (Or `npm install dsh-parallel-dispatch`; DSH ships its own pnpm, so `pnpm add` is recommended.)
+2. Add `dsh-parallel-dispatch` to the `dsh.profile.bundles` array in that directory's `package.json` (already done automatically when installed through the plugin manager).
+3. Reload the profile or restart DSH.
+
+### Prerelease versions
+
+Prereleases (e.g. `0.2.0-rc.1`) are published under npm's `next` dist-tag and do not take over `latest`:
+
+```bash
+pnpm add dsh-parallel-dispatch@next
+# or pin a version: pnpm add dsh-parallel-dispatch@0.2.0-rc.1
+```
+
+### From source or a local tarball (development)
+
+1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.1.1.tgz`).
 2. In the target profile's `package.json`, add `"dsh-parallel-dispatch": "file:<absolute path to tarball or repository>"` under `dependencies`.
 3. Add `dsh-parallel-dispatch` to the `dsh.profile.bundles` array in the same file.
 4. Run `pnpm install` in the profile directory, then reload the profile or restart DSH.
 
-Uninstall: remove the package from `dependencies` and `dsh.profile.bundles`, delete any override for it in the profile's `cordis.patch.yml`, run `pnpm install` and reload.
+### Uninstall
+
+Remove the package from `dependencies` and `dsh.profile.bundles`, delete any override for it in the profile's `cordis.patch.yml`, run `pnpm install` and reload.
+
 
 ## Configuration
 
