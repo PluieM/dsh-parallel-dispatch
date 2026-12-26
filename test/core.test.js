@@ -5,10 +5,14 @@ import {
   normalizeToolName, isRootExec, isRootAgent,
   reduceOnPreStep, reduceOnToolPost, decidePrompt, recordPrompt,
   decideDeny, recordDeny, isExempt,
+  decideTimelineSyncPrompt, recordTimelineSyncPrompt,
+  decideTimelineSyncDeny, recordTimelineSyncDeny,
 } from '../lib/core.js'
 import {
   DEFAULT_REMINDER_TEMPLATE, DEFAULT_DENY_TEMPLATE, renderTemplate,
   buildReminder, buildDenyReason, REMINDER_SUMMARY,
+  DEFAULT_TIMELINE_SYNC_PROMPT_TEMPLATE, DEFAULT_TIMELINE_SYNC_DENY_TEMPLATE,
+  TIMELINE_SYNC_SUMMARY, buildTimelineSyncPrompt, buildTimelineSyncDenyReason,
 } from '../lib/text.js'
 import { createUserMessage, deepFreeze, passThroughToolDefinition } from '../lib/host-runtime.js'
 
@@ -77,6 +81,8 @@ test('initialState 形状', () => {
     turn: null, steps: 0, workCalls: 0, nestedCalls: 0, dispatched: false,
     promptsThisTurn: 0, deniedCount: 0, lastPromptStep: -Infinity, lastUserKey: undefined,
     deniedCallIds: [],
+    pendingTimeline: 0, timelineUses: 0, timelineSyncPrompted: 0, timelineSyncDenyAt: -1,
+    timelineSyncDeniedCount: 0, timelineSyncConsumed: 0,
   })
   assert.ok(s.deniedCallIds instanceof Set)
 })
@@ -412,4 +418,131 @@ test('host-runtime.deepFreeze 递归冻结与 passThroughToolDefinition 原样�
   const def = { name: 'x' }
   assert.equal(passThroughToolDefinition(def), def)
 })
+
+test('normalizeConfig requireTimelineSync：默认 remind、非法回退、三值合法', () => {
+  assert.equal(DEFAULT_CONFIG.requireTimelineSync, 'remind')
+  assert.equal(normalizeConfig(undefined).requireTimelineSync, 'remind')
+  assert.equal(normalizeConfig({}).requireTimelineSync, 'remind')
+  for (const bad of ['invalid', '', 'REMIND', 1, true, null, {}]) {
+    assert.equal(normalizeConfig({ requireTimelineSync: bad }).requireTimelineSync, 'remind', `requireTimelineSync=${JSON.stringify(bad)} 应回退 remind`)
+  }
+  for (const ok of ['off', 'remind', 'gate']) assert.equal(normalizeConfig({ requireTimelineSync: ok }).requireTimelineSync, ok)
+})
+
+test('reduceOnPreStep 统计 subagent-settled 通知条数并跨轮保留，普通 notice 与用户消息不计', () => {
+  const cfg = cfgDefault()
+  const settled = (id, sender) => ({ role: 'user', id, source: { kind: 'subagent-settled', form: 'notice', summary: '子代理已结束', senderSessionId: sender, stopReason: 'completed' } })
+  let s = reduceOnPreStep(initialState(), cfg, { turn: 1, messages: [{ id: 'm1', source: { kind: 'user' }, content: [{ type: 'text', text: 'go' }] }] }, { kind: 'enter' })
+  assert.equal(s.pendingTimeline, 0)
+  s = reduceOnPreStep(s, cfg, { turn: 1, messages: [settled('s1', 'child-a'), settled('s2', 'child-b'), { role: 'assistant', id: 'a1', source: { kind: 'assistant' }, content: [] }] }, { kind: 'enter' })
+  assert.equal(s.pendingTimeline, 2, '同一批两条 settled 应累加为 2')
+  assert.equal(s.steps, 2)
+  // 下一条普通消息不增加 pending
+  s = reduceOnPreStep(s, cfg, { turn: 1, messages: [{ id: 'm1', source: { kind: 'user' }, content: [{ type: 'text', text: 'go' }] }] }, { kind: 'enter' })
+  assert.equal(s.pendingTimeline, 2)
+  // 新 turn + 新用户消息：本轮统计重置，但 pendingTimeline / timelineUses 保留
+  s = { ...s, timelineUses: 1, workCalls: 5, promptsThisTurn: 1 }
+  s = reduceOnPreStep(s, cfg, { turn: 2, messages: [{ id: 'm2', source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] }] }, { kind: 'enter' })
+  assert.equal(s.workCalls, 0)
+  assert.equal(s.pendingTimeline, 2, '跨轮保留 pendingTimeline')
+  assert.equal(s.timelineUses, 1, '跨轮保留 timelineUses')
+  assert.equal(s.steps, 1)
+})
+
+test('reduceOnToolPost：成功 timeline_tasks 递增 timelineUses 并清零 pendingTimeline 与 timelineSyncConsumed；失败不清', () => {
+  const cfg = cfgDefault()
+  const s0 = { ...initialState(), pendingTimeline: 2, timelineUses: 1, timelineSyncConsumed: 1, workCalls: 3 }
+  const failed = reduceOnToolPost(s0, cfg, execOf('timeline_tasks', { parent: {} }), { isError: true }, accept)
+  assert.equal(failed.timelineUses, 1, '失败调用不递增 timelineUses')
+  assert.equal(failed.pendingTimeline, 2, '失败不清 pendingTimeline')
+  assert.equal(failed.timelineSyncConsumed, 1)
+  assert.equal(failed.workCalls, 3, 'timeline_tasks 豁免不计数')
+  const ok = reduceOnToolPost(s0, cfg, execOf('timeline_tasks', { parent: {} }), { isError: false }, accept)
+  assert.equal(ok.timelineUses, 2)
+  assert.equal(ok.pendingTimeline, 0)
+  assert.equal(ok.timelineSyncConsumed, 0)
+  assert.equal(ok.workCalls, 3)
+  // 非 accept 决策不改变状态
+  assert.deepEqual(reduceOnToolPost(s0, cfg, execOf('timeline_tasks'), { isError: false }, { kind: 'block' }), s0)
+  // 命名空间前缀同样识别
+  const ns = reduceOnToolPost(s0, cfg, execOf('dsh.tools.timeline_tasks'), { isError: false }, accept)
+  assert.equal(ns.timelineUses, 2)
+  // 子代理会话的 timeline_tasks 不计入根代理
+  const child = reduceOnToolPost(s0, cfg, execOf('timeline_tasks', { agent: subAgent() }), { isError: false }, accept)
+  assert.equal(child.timelineUses, 1)
+  assert.equal(child.pendingTimeline, 2)
+})
+
+test('decideTimelineSyncPrompt 触发条件：off / pending 0 / timelineUses 0 / 已消费完 / 禁用均不提醒', () => {
+  const cfg = cfgDefault()
+  const ready = { ...initialState(), pendingTimeline: 2, timelineUses: 1 }
+  const r = decideTimelineSyncPrompt(ready, cfg)
+  assert.equal(r.prompt, true)
+  assert.equal(r.pending, 2)
+  assert.equal(r.summary, TIMELINE_SYNC_SUMMARY)
+  assert.match(r.text, /2 个子代理已结束/)
+  assert.match(r.text, /timeline_tasks/)
+  assert.equal(decideTimelineSyncPrompt({ ...ready, pendingTimeline: 0 }, cfg).prompt, false)
+  assert.equal(decideTimelineSyncPrompt({ ...ready, timelineUses: 0 }, cfg).prompt, false, '未用过 timeline 不提醒')
+  assert.equal(decideTimelineSyncPrompt({ ...ready, timelineSyncConsumed: 2 }, cfg).prompt, false, '同批只提醒一次')
+  assert.equal(decideTimelineSyncPrompt(ready, normalizeConfig({ requireTimelineSync: 'off' })).prompt, false)
+  assert.equal(decideTimelineSyncPrompt(ready, normalizeConfig({ requireTimelineSync: 'gate' })).prompt, true, 'gate 也提醒')
+  assert.equal(decideTimelineSyncPrompt(ready, normalizeConfig({ enabled: false })).prompt, false)
+  // recordTimelineSyncPrompt 只递增已消费计数
+  const recorded = recordTimelineSyncPrompt(ready)
+  assert.equal(recorded.timelineSyncConsumed, 1)
+  assert.equal(recorded.pendingTimeline, 2)
+  assert.equal(decideTimelineSyncPrompt(recorded, cfg).prompt, true, 'consumed 1 < pending 2 仍可提醒下一条')
+  assert.equal(decideTimelineSyncPrompt(recordTimelineSyncPrompt(recorded), cfg).prompt, false)
+})
+
+test('decideTimelineSyncDeny：仅 gate 下拒绝根代理 subagent / subagent_fork，其余放行', () => {
+  const gate = normalizeConfig({ requireTimelineSync: 'gate' })
+  const ready = { ...initialState(), pendingTimeline: 2, timelineUses: 1 }
+  for (const name of ['subagent', 'subagent_fork', 'tools.subagent']) {
+    const d = decideTimelineSyncDeny(ready, gate, execOf(name))
+    assert.equal(d.deny, true, `${name} 应被拒`)
+    assert.match(d.reason, /有 2 个子代理已结束但结果尚未写回 Timeline/)
+    assert.match(d.reason, new RegExp('本次调用（' + name.replace('.', '\\.') + '）被拒绝'))
+    assert.match(d.reason, /timeline_tasks/)
+  }
+  assert.equal(decideTimelineSyncDeny(ready, gate, execOf('ops_bash')).deny, false, '普通工具不拒')
+  assert.equal(decideTimelineSyncDeny(ready, gate, execOf('ops_bash', { parent: {} })).deny, false, '嵌套普通工具不拒')
+  assert.equal(decideTimelineSyncDeny(ready, gate, execOf('timeline_tasks')).deny, false, 'timeline_tasks 本身不拒')
+  assert.equal(decideTimelineSyncDeny(ready, gate, execOf('subagent', { agent: subAgent() })).deny, false, '子代理会话不拒')
+  assert.equal(decideTimelineSyncDeny(ready, gate, { name: 'subagent', parent: undefined }).deny, false, '缺 session 不拒')
+  assert.equal(decideTimelineSyncDeny(ready, normalizeConfig({ requireTimelineSync: 'remind' }), execOf('subagent')).deny, false, 'remind 不拒')
+  assert.equal(decideTimelineSyncDeny(ready, normalizeConfig({ requireTimelineSync: 'off' }), execOf('subagent')).deny, false, 'off 不拒')
+  assert.equal(decideTimelineSyncDeny(ready, normalizeConfig({ requireTimelineSync: 'gate', enabled: false }), execOf('subagent')).deny, false, '禁用不拒')
+  assert.equal(decideTimelineSyncDeny({ ...ready, pendingTimeline: 0 }, gate, execOf('subagent')).deny, false, '无待写回不拒')
+  assert.equal(decideTimelineSyncDeny({ ...ready, timelineUses: 0 }, gate, execOf('subagent')).deny, false, '未用过 timeline 不拒')
+  assert.equal(decideTimelineSyncDeny({ ...ready, dispatched: false }, gate, execOf('subagent', { parent: {} })).deny, true, '即使尚未派发也拦新派发')
+})
+
+test('recordTimelineSyncDeny 累加 timelineSyncDeniedCount 且不修改其他字段', () => {
+  const s = initialState()
+  const r = recordTimelineSyncDeny(s)
+  assert.equal(r.timelineSyncDeniedCount, 1)
+  assert.equal(s.timelineSyncDeniedCount, 0, '不修改原状态')
+  assert.equal(recordTimelineSyncDeny(r).timelineSyncDeniedCount, 2)
+})
+
+test('Timeline 写回同步内置模板：3 行提醒 / 2 行拒绝理由，每行 ≤120 字，占位符替换正确', () => {
+  const promptLines = DEFAULT_TIMELINE_SYNC_PROMPT_TEMPLATE.split('\n')
+  assert.equal(promptLines.length, 3)
+  for (const line of promptLines) assert.ok(line.length <= 120, `提醒行过长(${line.length}): ${line}`)
+  const denyLines = DEFAULT_TIMELINE_SYNC_DENY_TEMPLATE.split('\n')
+  assert.equal(denyLines.length, 2)
+  for (const line of denyLines) assert.ok(line.length <= 120, `拒绝行过长(${line.length}): ${line}`)
+  const text = buildTimelineSyncPrompt({ pending: 3 })
+  assert.match(text, /有 3 个子代理已结束/)
+  assert.ok(!text.includes('{{'))
+  const reason = buildTimelineSyncDenyReason({ pending: 2, tool: 'subagent_fork' })
+  assert.match(reason, /有 2 个子代理已结束但结果尚未写回 Timeline/)
+  assert.match(reason, /本次调用（subagent_fork）被拒绝/)
+  assert.ok(!reason.includes('{{'))
+  assert.ok(TIMELINE_SYNC_SUMMARY.length > 0 && TIMELINE_SYNC_SUMMARY.length <= 120)
+  assert.equal(buildTimelineSyncPrompt({}), buildTimelineSyncPrompt({}), '无变量时稳定不报错')
+})
+
 

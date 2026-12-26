@@ -189,7 +189,8 @@ test('locale 文件 meta.title 与 meta.description 与图标均存在且为简�
 
 test('DEFAULTS 与宿主 lib/core.js 的 DEFAULT_CONFIG 可编辑字段逐项一致（不含 enabled）', () => {
   assert.equal(DEFAULTS.enabled, undefined)
-  assert.deepEqual(Object.keys(DEFAULTS).sort(), ['denyReasonTemplate', 'exemptTools', 'maxDeniesPerTurn', 'maxPromptsPerTurn', 'mode', 'reminderText', 'thresholds'].sort())
+  assert.deepEqual(Object.keys(DEFAULTS).sort(), ['denyReasonTemplate', 'exemptTools', 'maxDeniesPerTurn', 'maxPromptsPerTurn', 'mode', 'reminderText', 'requireTimelineSync', 'thresholds'].sort())
+  assert.equal(DEFAULTS.requireTimelineSync, 'remind')
   for (const key of Object.keys(DEFAULTS)) {
     assert.deepEqual(DEFAULTS[key], DEFAULT_CONFIG[key], `DEFAULTS.${key} 应与宿主一致`)
   }
@@ -271,7 +272,8 @@ test('toConfig 输出仅可编辑字段，数值为数字、列表为数组、�
     extra: 'ignored',
   })
   const config = toConfig(draft)
-  assert.deepEqual(Object.keys(config).sort(), ['denyReasonTemplate', 'exemptTools', 'maxDeniesPerTurn', 'maxPromptsPerTurn', 'mode', 'reminderText', 'thresholds'].sort())
+  assert.deepEqual(Object.keys(config).sort(), ['denyReasonTemplate', 'exemptTools', 'maxDeniesPerTurn', 'maxPromptsPerTurn', 'mode', 'reminderText', 'requireTimelineSync', 'thresholds'].sort())
+  assert.equal(config.requireTimelineSync, 'remind')
   assert.equal(config.enabled, undefined)
   assert.equal(config.extra, undefined)
   assert.equal(config.mode, 'gate')
@@ -634,17 +636,17 @@ test('status 为 ready 但首帧尚未初始化草稿时显示 loading', () => {
   assert.equal(findNodes(first, (node) => node.type === 'form').length, 0)
 })
 
-test('RuleFormPage ready 时渲染四个分组与全部字段，不出现 enabled 编辑控件', () => {
+test('RuleFormPage ready 时渲染五个分组与全部字段，不出现 enabled 编辑控件', () => {
   const { first: output, loaded } = mountPage(readyForm())
   const text = collectText(output).join(' ')
-  for (const title of ['运行模式', '阈值与每轮上限', '豁免工具', '自定义文案']) {
+  for (const title of ['运行模式', '子代理完成后写回 Timeline', '阈值与每轮上限', '豁免工具', '自定义文案']) {
     assert.ok(text.includes(title), `应渲染分组「${title}」`)
   }
-  assert.equal(collectTypes(output).filter((type) => type === 'section').length, 4)
+  assert.equal(collectTypes(output).filter((type) => type === 'section').length, 5)
   const controls = findNodes(output, (node) => node.type === 'input' || node.type === 'select' || node.type === 'textarea')
   const ids = controls.map((node) => node.props.id)
   for (const suffix of [
-    'mode', 'thresholds-workCalls', 'thresholds-steps', 'thresholds-cooldownSteps',
+    'mode', 'requireTimelineSync', 'thresholds-workCalls', 'thresholds-steps', 'thresholds-cooldownSteps',
     'maxPromptsPerTurn', 'maxDeniesPerTurn', 'exemptTools', 'reminderText', 'denyReasonTemplate',
   ]) {
     assert.ok(ids.some((actual) => actual.endsWith('-' + suffix)), `应渲染字段 ${suffix}`)
@@ -658,6 +660,9 @@ test('RuleFormPage ready 时渲染四个分组与全部字段，不出现 enable
   const numbers = findNodes(output, (node) => node.type === 'input' && node.props.inputMode === 'numeric')
   assert.equal(numbers.length, 5)
   assert.ok(numbers.every((node) => node.props.type === 'text'))
+  // 2 个 select：运行模式、写回同步模式
+  const selects = findNodes(output, (node) => node.type === 'select')
+  assert.equal(selects.length, 2)
   // 3 个多行 textarea：豁免工具、提醒正文、拒绝理由
   const areas = findNodes(output, (node) => node.type === 'textarea')
   assert.equal(areas.length, 3)
@@ -693,6 +698,10 @@ test('初始值与占位提示按字段渲染，enabled 仅在备注中显示说
   assert.equal(mode.props.value, 'remind')
   const options = findNodes(mode, (c) => c.type === 'option').map((c) => c.props.value)
   assert.deepEqual(options, ['remind', 'gate', 'off'])
+  const sync = findNodes(output, (node) => node.type === 'select')[1]
+  assert.equal(sync.props.value, 'remind')
+  assert.deepEqual(findNodes(sync, (c) => c.type === 'option').map((c) => c.props.value), ['off', 'remind', 'gate'])
+  assert.ok(text.includes(bundle.UI_zh.timelineSyncDetailRemind))
   assert.equal(byId(output, 'dpd-thresholds-workCalls').props.value, '8')
   assert.equal(byId(output, 'dpd-thresholds-steps').props.value, '8')
   assert.equal(byId(output, 'dpd-thresholds-cooldownSteps').props.value, '4')
@@ -712,20 +721,21 @@ test('writable=false 时显示只读提示并禁用全部控件', () => {
   const text = collectText(output).join(' ')
   assert.ok(text.includes(bundle.UI_zh.readOnly))
   const controls = findNodes(output, (node) => ['input', 'select', 'textarea', 'button'].includes(node.type))
-  assert.equal(controls.length, 11, '应渲染全部控件：1 个 select + 5 个数值输入 + 3 个多行文本 + 2 个按钮')
+  assert.equal(controls.length, 12, '应渲染全部控件：2 个 select + 5 个数值输入 + 3 个多行文本 + 2 个按钮')
   assert.ok(controls.every((node) => node.props.disabled === true), '只读时全部控件都须 disabled')
 })
 
 test('英文真实字典可渲染全部分组与说明', () => {
   const { first: output } = mountPage(readyForm(), { dict: bundle.UI_en })
   const text = collectText(output).join(' ')
-  for (const title of ['Run mode', 'Thresholds and per-turn caps', 'Exempt tools', 'Custom text']) {
+  for (const title of ['Run mode', 'Write back to Timeline after subagents finish', 'Thresholds and per-turn caps', 'Exempt tools', 'Custom text']) {
     assert.ok(text.includes(title), `应渲染英文分组「${title}」`)
   }
-  assert.equal(collectTypes(output).filter((type) => type === 'section').length, 4)
+  assert.equal(collectTypes(output).filter((type) => type === 'section').length, 5)
   assert.ok(text.includes(bundle.UI_en.noChange))
   assert.ok(text.includes(bundle.UI_en.enabledNote))
   assert.ok(text.includes(bundle.UI_en.modeDetailRemind))
+  assert.ok(text.includes(bundle.UI_en.timelineSyncDetailRemind))
 })
 
 test('切换 mode 后详情与选中值随选择更新', () => {
@@ -889,6 +899,7 @@ test('保存提交 ops 与基线 revision，载荷只含可编辑字段且成功
       exemptTools: ['subagent', 'team_task_create'],
       reminderText: '  自定义规则  ',
       denyReasonTemplate: '拒绝 {{tool}}',
+      requireTimelineSync: 'remind',
     },
   }])
   assert.equal(sent[0].ops[0].value.enabled, undefined)

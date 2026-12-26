@@ -11,6 +11,7 @@ On long tasks that benefit from parallel work, a root agent often keeps calling 
 | Observe | Listens to `agent/pre-step` and `tools/post-execute` and keeps step and work-call counts in memory; never changes tool results | On (`enabled: true`) |
 | Remind | Appends a user-role notice to the `agent/pre-step` decision with current counts, criteria and a concrete next step | On (`mode: remind`) |
 | Gate | Returns `deny` plus a readable reason from `tools/pre-execute` for non-exempt root-agent calls, pushing toward a dispatch first | Off (only in `mode: gate`) |
+| Write-back sync | After a subagent settlement notice (`source.kind: subagent-settled`), reminds the root agent to verify results and write them back with `timeline_tasks`; can optionally deny new dispatches until written back | Remind (`requireTimelineSync: remind`) |
 
 - Root agents only: subagent sessions (`session.header.origin === 'subagent'`) are never reminded or denied.
 - No model-written markers or todo items: criteria come solely from host events (tool names, step count, turn changes).
@@ -61,13 +62,23 @@ A call receives `{ kind: 'deny', reason }` when all of the following hold:
 
 The reason is a three-part message: factual counts, an immediately actionable dispatch instruction, and the exception list plus a statement that this call was not executed. Once the per-turn deny limit is reached, calls are allowed again and only reminders remain, avoiding a loop of repeated denials.
 
+### Write back to Timeline after subagents finish (`requireTimelineSync`)
+
+When a subagent settles, the host delivers a user-role notice with `source.kind === 'subagent-settled'` to the parent agent. If `timeline_tasks` has succeeded in this session (`timelineUses > 0`), the plugin uses that to require the root agent to write results back to Timeline first:
+
+- `remind` (default): once a settlement notice awaits write-back, inject one sync reminder on the next `agent/pre-step` (`source.kind: parallel-dispatch`, fixed `summary`) asking the agent to verify the result and write the task's `done`/`status`, `note` and remaining work back with `timeline_tasks`. Each notice is reminded once per batch, does not consume the `maxPromptsPerTurn` quota, and is independent of `mode` (`mode: off` only disables the dispatch reminder and main gate, not write-back sync).
+- `gate`: on top of `remind`, deny the root agent's next `subagent` / `subagent_fork` dispatches while results remain unwritten (returning `deny` with the pending count); other tools (including reads, tests needed for verification, and `timeline_tasks` itself) are unaffected, and subagent sessions are never denied.
+- `off`: no sync reminder and no dispatch denial.
+
+Only a successful (`result.isError !== true`) `timeline_tasks` call clears the pending and consumed counters; failed calls do not. Sessions that never used Timeline get no sync reminder and no sync gate.
+
 ## Installation
 
-Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`). Latest version: `0.1.2` ([npm](https://www.npmjs.com/package/dsh-parallel-dispatch)).
+Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`). Latest version: `0.2.0` ([npm](https://www.npmjs.com/package/dsh-parallel-dispatch)).
 
 ### Via the DSH plugin manager (recommended)
 
-Add the plugin from the DSH **Plugins** page (source: npm or a market), or call the plugin manager's `install_bundle` in a session with the package name `dsh-parallel-dispatch` (optionally pinned, e.g. `dsh-parallel-dispatch@0.1.2`). It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
+Add the plugin from the DSH **Plugins** page (source: npm or a market), or call the plugin manager's `install_bundle` in a session with the package name `dsh-parallel-dispatch` (optionally pinned, e.g. `dsh-parallel-dispatch@0.2.0`). It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
 
 ### Manual installation in a profile (npm)
 
@@ -92,7 +103,7 @@ pnpm add dsh-parallel-dispatch@next
 
 ### From source or a local tarball (development)
 
-1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.1.2.tgz`).
+1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.2.0.tgz`).
 2. In the target profile's `package.json`, add `"dsh-parallel-dispatch": "file:<absolute path to tarball or repository>"` under `dependencies`.
 3. Add `dsh-parallel-dispatch` to the `dsh.profile.bundles` array in the same file.
 4. Run `pnpm install` in the profile directory, then reload the profile or restart DSH.
@@ -109,12 +120,13 @@ Remove the package from `dependencies` and `dsh.profile.bundles`, delete any ove
 Open the **Plugins** page in DSH, open the bundle that contains `dsh-parallel-dispatch`, and click the **Configure** control on its row to open this plugin's configuration form (the entry lives only on the Plugins page, not in Settings). The form edits:
 
 - Run mode `mode` (`remind`, `gate`, or `off`);
+- Write-back sync mode `requireTimelineSync` (`off`, `remind`, or `gate`);
 - Trigger thresholds `thresholds.workCalls`, `thresholds.steps`, `thresholds.cooldownSteps`;
 - Per-turn limits `maxPromptsPerTurn`, `maxDeniesPerTurn`;
 - Exempt tools `exemptTools` (one tool name per line);
 - Custom texts `reminderText`, `denyReasonTemplate` (empty uses the built-in templates).
 
-Saving writes the hot-updated config references and takes effect immediately (except switching to `gate` from another mode or enabling the gate with `maxDeniesPerTurn`, as described under Hot-reload boundaries). The `enabled` master switch is not part of the form: change it in YAML, or use the row switch on the Plugins page to enable or disable the whole plugin.
+Saving writes the hot-updated config references and takes effect immediately (except switching to `gate` from another mode, enabling the gate with `maxDeniesPerTurn`, or switching `requireTimelineSync` to `gate`, as described under Hot-reload boundaries). The `enabled` master switch is not part of the form: change it in YAML, or use the row switch on the Plugins page to enable or disable the whole plugin.
 
 ### Configuration file
 
@@ -132,6 +144,7 @@ Default configuration ships in the bundle's `cordis.patch.yml` and can be overri
       cooldownSteps: 4
     maxPromptsPerTurn: 2
     maxDeniesPerTurn: 3
+    requireTimelineSync: remind
 ```
 
 | Key | Type | Default | Description |
@@ -146,6 +159,7 @@ Default configuration ships in the bundle's `cordis.patch.yml` and can be overri
 | `exemptTools` | string[] | see below | Tools neither counted nor denied; empty or non-string arrays fall back to default |
 | `reminderText` | string | built-in 5-line Chinese template | Custom reminder body; placeholders `{{workCalls}}` (non-exempt work calls this turn), `{{steps}}` (steps this turn), `{{remaining}}` (further reminders available after this one, not counting it) |
 | `denyReasonTemplate` | string | built-in three-part template | Custom deny reason; `{{workCalls}}` `{{steps}}` `{{tool}}` |
+| `requireTimelineSync` | `off` \| `remind` \| `gate` | `remind` | Write-back after subagents finish: off / remind only / deny the root agent's new `subagent` and `subagent_fork` dispatches until written back; only applies when `timeline_tasks` succeeded in this session |
 
 Default `exemptTools`: `subagent`, `subagent_fork`, `list_agents`, `wait_agent`, `send_message`, `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update`, `skill`, `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `compress`.
 
@@ -153,9 +167,10 @@ Invalid values fall back to defaults per field and never prevent the plugin from
 
 ### Hot-reload boundaries
 
-- `enabled`, `mode`, `thresholds.*`, `maxPromptsPerTurn`, `maxDeniesPerTurn`, `exemptTools` and text fields are re-read on every event and take effect immediately.
-- The gate hook is registered at plugin apply time only when `enabled && mode === 'gate' && maxDeniesPerTurn > 0`. Switching from `remind` or `off` to `gate` (or from `maxDeniesPerTurn: 0` to a positive value) requires a config change and a plugin reload; switching back takes effect immediately.
+- `enabled`, `mode`, `requireTimelineSync`, `thresholds.*`, `maxPromptsPerTurn`, `maxDeniesPerTurn`, `exemptTools` and text fields are re-read on every event and take effect immediately.
+- The gate hook is registered at plugin apply time only when `enabled && mode === 'gate' && maxDeniesPerTurn > 0` or `enabled && requireTimelineSync === 'gate'`. Switching from `remind` or `off` to `gate`, changing `maxDeniesPerTurn` from `0` to a positive value, or switching `requireTimelineSync` to `gate` when the hook was not registered at startup requires a config change and a plugin reload (or toggling the plugin row switch); switching back takes effect immediately.
 - The graphical configuration page is registered only on the Plugins page (`plugins.row.config`); there is no Settings-page entry. YAML configuration remains available when the client is absent or when changing `enabled`.
+- After upgrading this plugin (for example replacing a local tarball), the running Host may still hold the old module; saving new fields from the configuration page is then rejected (save-failed message). Toggle the plugin's enable switch or reload/restart the plugin so the new module takes effect, then save again.
 
 ## Interoperability
 
@@ -171,16 +186,16 @@ npm run pack     # npm pack --dry-run preview of published contents
 ```
 
 - Release: pushing a `v*` tag to Gitea triggers `.gitea/workflows/publish.yml`, which verifies, tests, packs, publishes to npm and creates a matching Gitea Release; see [Gitea Actions release workflow](.gitea/workflows/README.md) for triggers, secrets and steps.
-- `test/core.test.js` (31 cases): config normalization, thresholds and cooldown, dispatch detection, turn reset, `deniedCallIds`, gate conditions, text line limits and placeholders.
-- `test/index.test.js` (16 cases): a fake `ctx` driving `agent/pre-step`, `tools/pre-execute` and `tools/post-execute` to verify message injection, gate denials, hot reload and subagent isolation.
+- `test/core.test.js` (38 cases): config normalization, thresholds and cooldown, dispatch detection, turn reset, `deniedCallIds`, gate conditions, text line limits and placeholders, `requireTimelineSync` normalization and state machine, settlement-notice counting, write-back clearing, sync reminder and sync gate decisions.
+- `test/index.test.js` (27 cases): a fake `ctx` driving `agent/pre-step`, `tools/pre-execute` and `tools/post-execute` to verify message injection, gate denials, hot reload, subagent isolation and Timeline write-back sync reminder / gate.
 - `test/schema.test.js` (8 cases): schemastery config schema defaults, volatile reference unwrapping and hot reload, entry export and `settings.configure({ auto: false })`, package manifest declarations.
 - `test/client.test.js` (46 cases): browser bundle registration (`plugins.row.config` only, never `settings.section`), draft normalization and validation, React form rendering and save payloads.
-- All 101 cases pass. The Host side has been verified in a real session on DSH 0.3.0-rc.4: a reminder was injected once the threshold was reached and a `subagent` call followed; no injection was observed in subagent sessions.
+- All 119 cases pass (Node 26 and Node 24). The Host side has been verified in a real session on DSH 0.3.0-rc.4: a reminder was injected once the threshold was reached and a `subagent` call followed; no injection was observed in subagent sessions. Timeline write-back sync has been verified in a real session: with `requireTimelineSync: gate`, a subagent settlement injects the sync reminder, a new root `subagent` dispatch is denied while results are unwritten, and dispatching is allowed again after a successful `timeline_tasks` write-back.
 
 Modules:
 
-- `lib/core.js`: pure state machine and config normalization (including volatile reference unwrapping; no I/O, no host dependency).
-- `lib/text.js`: built-in reminder body, deny reason template and placeholder replacement.
+- `lib/core.js`: pure state machine and config normalization (including volatile reference unwrapping and `requireTimelineSync` state/decisions; no I/O, no host dependency).
+- `lib/text.js`: built-in reminder body, deny reason template, Timeline write-back sync reminder and deny templates, and placeholder replacement.
 - `lib/host-runtime.js`: local `createUserMessage`, `deepFreeze` and related runtime adapters.
 - `lib/schema.js`: config schema based on `@deepseek-ai/schemastery` (all fields except `enabled` are hot-updatable).
 - `lib/index.js`: host entry; exports the config schema, registers event hooks and conditionally registers the gate.
@@ -195,6 +210,7 @@ Modules:
 - The default exempt list covers dispatch and collaboration tools, the timeline planning tools (`timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`) and the context-compression tool `compress`; built-in text targets common DSH tool names. If the host adds new dispatch or control-plane tools, add them to `exemptTools` yourself. DSH's built-in `compact` is a user slash command, not a model tool, so it is not in the list.
 - An empty `exemptTools: []` is not treated as valid and falls back to the default list; there is no "count every tool" mode.
 - Does not create subagents automatically and does not change DSH tool visibility.
+- Timeline write-back sync relies on the host delivering `subagent-settled` notices to the parent agent and only takes effect after `timeline_tasks` has succeeded in the session. If the model answers in plain text instead of writing back with `timeline_tasks`, the plugin cannot detect it; during `gate`, dispatches may be denied repeatedly, and denied dispatches do not consume the main gate's `maxDeniesPerTurn` quota (the sync gate has no per-turn cap and is lifted only by a successful write-back or a config change).
 
 ## License
 

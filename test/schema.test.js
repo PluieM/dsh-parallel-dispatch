@@ -29,7 +29,7 @@ test('enabled 为普通字段，其余字段为 volatile', () => {
     .map(([key]) => key)
   assert.deepEqual(volatileKeys.sort(), [
     'denyReasonTemplate', 'exemptTools', 'maxDeniesPerTurn', 'maxPromptsPerTurn',
-    'mode', 'reminderText', 'thresholds',
+    'mode', 'reminderText', 'requireTimelineSync', 'thresholds',
   ])
   const parsed = Config({})
   assert.equal(parsed.enabled, true)

@@ -11,6 +11,7 @@
 | 观测 | 监听 `agent/pre-step` 与 `tools/post-execute`，在内存中统计步数与工作调用数，不改变任何工具结果 | 开（`enabled: true`） |
 | 提醒 | 在 `agent/pre-step` 的决策末尾追加一条 user-role 通知，说明当前计数、判据与可执行的下一步 | 开（`mode: remind`） |
 | 门禁 | 在 `tools/pre-execute` 对根代理的非豁免调用返回 `deny` 及可读理由，促使先派发子代理 | 关（`mode: gate` 才开） |
+| 写回同步 | 检测到子代理完成通知（`source.kind: subagent-settled`）后，提醒根代理验收并用 `timeline_tasks` 写回；可配置为写回前拒绝新的派发 | 提醒（`requireTimelineSync: remind`） |
 
 - 只对根代理生效：`session.header.origin === 'subagent'` 的子代理会话既不会收到提醒，也不会被拒绝。
 - 不依赖模型写任何标记或 todo；判据完全来自宿主事件（工具调用名、步数、turn 切换）。
@@ -61,13 +62,23 @@ flowchart LR
 
 拒绝理由为三段式：当前计数事实、可立即执行的派发动作、例外情形与「本次调用未执行」。达到每 turn 拒绝上限后自动放行，仅保留提醒层，避免反复撞墙。
 
+### 子代理完成后写回 Timeline（`requireTimelineSync`）
+
+子代理结算时，宿主会向父代理投递 `source.kind === 'subagent-settled'` 的 user 角色通知。若本次会话此前成功调用过 `timeline_tasks`（`timelineUses > 0`），插件据此要求根代理先把结果写回 Timeline：
+
+- `remind`（默认）：检测到待写回的结算通知后，在下一步 `agent/pre-step` 注入一条同步提醒（`source.kind: parallel-dispatch`，`summary` 固定），要求先验收结果并用 `timeline_tasks` 把对应任务的 `done`/`status`、`note` 与剩余工作写回；同一批通知只提醒一次，不占用 `maxPromptsPerTurn` 配额，也不依赖 `mode`（`mode: off` 只关闭主动派发提醒与主门禁，不影响写回同步）。
+- `gate`：在 `remind` 的基础上，待写回期间拒绝根代理接下来的 `subagent` / `subagent_fork` 派发（返回 `deny` 并说明待写回数量），其他工具（含验收所需的读取、测试、`timeline_tasks` 本身）不受影响；子代理会话不拦。
+- `off`：不发同步提醒也不拦新派发。
+
+只有成功（`result.isError !== true`）的 `timeline_tasks` 调用会清除待写回计数与已提醒计数，失败调用不清除；未使用过 Timeline 的会话不触发同步提醒与同步 gate。
+
 ## 安装
 
-要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。当前最新版本：`0.1.2`（[npm](https://www.npmjs.com/package/dsh-parallel-dispatch)）。
+要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。当前最新版本：`0.2.0`（[npm](https://www.npmjs.com/package/dsh-parallel-dispatch)）。
 
 ### 通过 DSH 插件管理器（推荐）
 
-在 DSH 的**插件**页面添加插件（来源选 npm 或市场），或让会话中调用插件管理器的 `install_bundle`，目标填写包名 `dsh-parallel-dispatch`（可带版本号，如 `dsh-parallel-dispatch@0.1.2`）。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
+在 DSH 的**插件**页面添加插件（来源选 npm 或市场），或让会话中调用插件管理器的 `install_bundle`，目标填写包名 `dsh-parallel-dispatch`（可带版本号，如 `dsh-parallel-dispatch@0.2.0`）。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
 
 ### 在 profile 中手动安装（npm）
 
@@ -92,7 +103,7 @@ pnpm add dsh-parallel-dispatch@next
 
 ### 从源码或本地 tarball 安装（开发调试）
 
-1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.1.2.tgz`）。
+1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.2.0.tgz`）。
 2. 在目标 profile 的 `package.json` 的 `dependencies` 中加入 `"dsh-parallel-dispatch": "file:<tarball 或仓库的绝对路径>"`。
 3. 把 `dsh-parallel-dispatch` 加入同文件的 `dsh.profile.bundles` 数组。
 4. 在 profile 目录执行 `pnpm install`，然后重载 profile 或重启 DSH。
@@ -109,12 +120,13 @@ pnpm add dsh-parallel-dispatch@next
 在 DSH 的**插件**页面打开 `dsh-parallel-dispatch` 所在组合包的详情，点击该行的**配置**控件即可打开本插件的配置表单（入口只在插件页，不在「设置」页）。表单支持编辑：
 
 - 运行模式 `mode`（`remind`、`gate` 或 `off`）；
+- 子代理完成后写回 Timeline 的同步模式 `requireTimelineSync`（`off`、`remind` 或 `gate`）；
 - 触发阈值 `thresholds.workCalls`、`thresholds.steps`、`thresholds.cooldownSteps`；
 - 每轮上限 `maxPromptsPerTurn`、`maxDeniesPerTurn`；
 - 豁免工具 `exemptTools`（每行填写一个工具名）；
 - 自定义文案 `reminderText`、`denyReasonTemplate`（留空使用内置模板）。
 
-保存后配置通过热更新引用即时生效（从其他模式切到 `gate` 或修改 `maxDeniesPerTurn` 使门禁从无到有的情况除外，见下文热更新边界）。`enabled` 总开关不在表单中，请在 YAML 中修改，或使用插件行上的开关启停整个插件。
+保存后配置通过热更新引用即时生效（从其他模式切到 `gate`、修改 `maxDeniesPerTurn` 使门禁从无到有，或把 `requireTimelineSync` 切到 `gate` 的情况除外，见下文热更新边界）。`enabled` 总开关不在表单中，请在 YAML 中修改，或使用插件行上的开关启停整个插件。
 
 ### 配置文件
 
@@ -132,6 +144,7 @@ pnpm add dsh-parallel-dispatch@next
       cooldownSteps: 4
     maxPromptsPerTurn: 2
     maxDeniesPerTurn: 3
+    requireTimelineSync: remind
 ```
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -146,6 +159,7 @@ pnpm add dsh-parallel-dispatch@next
 | `exemptTools` | string[] | 见下 | 不计数也不拦截的工具；空数组或非字符串数组回退默认名单 |
 | `reminderText` | string | 内置 5 行中文模板 | 自定义提醒正文；占位符 `{{workCalls}}`（本轮非豁免工作调用数）、`{{steps}}`（本轮步数）、`{{remaining}}`（本次之后本轮还可触发的提醒次数，不含本次） |
 | `denyReasonTemplate` | string | 内置三段式模板 | 自定义拒绝理由，`{{workCalls}}` `{{steps}}` `{{tool}}` |
+| `requireTimelineSync` | `off` \| `remind` \| `gate` | `remind` | 子代理完成后写回 Timeline：关闭 / 仅提醒 / 写回前拒绝根代理新的 `subagent` 与 `subagent_fork` 派发；仅在本会话成功用过 `timeline_tasks` 时生效 |
 
 默认 `exemptTools`：`subagent`、`subagent_fork`、`list_agents`、`wait_agent`、`send_message`、`team_task_create`、`team_task_get`、`team_task_list`、`team_task_update`、`skill`、`ask_user_question`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`compress`。
 
@@ -153,9 +167,10 @@ pnpm add dsh-parallel-dispatch@next
 
 ### 热更新边界
 
-- `enabled`、`mode`、`thresholds.*`、`maxPromptsPerTurn`、`maxDeniesPerTurn`、`exemptTools` 与文案字段每次事件处理时重新读取，即时生效。
-- 门禁钩子只在启动应用插件时满足 `enabled && mode === 'gate' && maxDeniesPerTurn > 0` 才注册。从 `remind` 或 `off` 切到 `gate`（或 `maxDeniesPerTurn` 由 0 改为正值）需要修改配置并重载插件实例；反向切回即时生效。
+- `enabled`、`mode`、`requireTimelineSync`、`thresholds.*`、`maxPromptsPerTurn`、`maxDeniesPerTurn`、`exemptTools` 与文案字段每次事件处理时重新读取，即时生效。
+- 门禁钩子只在启动应用插件时满足 `enabled && mode === 'gate' && maxDeniesPerTurn > 0` 或 `enabled && requireTimelineSync === 'gate'` 才注册。从 `remind` 或 `off` 切到 `gate`、把 `maxDeniesPerTurn` 由 0 改为正值，或把 `requireTimelineSync` 切到 `gate` 而启动时未注册钩子，需要修改配置并重载插件实例（或重拨插件行开关）；反向切回即时生效。
 - 图形配置页只注册在插件页（`plugins.row.config`），不提供「设置」页入口；未安装客户端或需要修改 `enabled` 时仍可使用 YAML 配置。
+- 升级本插件（例如替换本地 tarball）后，运行中的 Host 侧可能仍加载旧版模块；此时在配置页保存新增字段会被拒绝（提示保存失败）。在插件行上重拨启用开关或重载/重启插件使新模块生效后再保存即可。
 
 ## 与其它插件共存
 
@@ -171,16 +186,16 @@ npm run pack     # npm pack --dry-run 预览发布内容
 ```
 
 - 发布：向 Gitea 推送 `v*` 标签会触发 `.gitea/workflows/publish.yml`，依次校验、测试、打包、发布到 npm 并创建同名 Gitea Release；触发方式、Secrets 与发布步骤见 [Gitea Actions 发布工作流](.gitea/workflows/README.md)。
-- `test/core.test.js`（31 个用例）：配置归一化、阈值与冷却、派发判定、turn 重置、`deniedCallIds`、门禁条件、文案行数与占位符。
-- `test/index.test.js`（16 个用例）：以假 `ctx` 模拟 `agent/pre-step`、`tools/pre-execute`、`tools/post-execute`，验证消息注入、门禁拒绝、热更新与子代理隔离。
+- `test/core.test.js`（38 个用例）：配置归一化、阈值与冷却、派发判定、turn 重置、`deniedCallIds`、门禁条件、文案行数与占位符、`requireTimelineSync` 归一化与状态机、结算通知计数、写回清除、同步提醒与同步门禁判定。
+- `test/index.test.js`（27 个用例）：以假 `ctx` 模拟 `agent/pre-step`、`tools/pre-execute`、`tools/post-execute`，验证消息注入、门禁拒绝、热更新、子代理隔离与 Timeline 写回同步提醒 / gate。
 - `test/schema.test.js`（8 个用例）：schemastery 配置 schema 默认值、volatile 引用解包与热更新、入口导出与 `settings.configure({ auto: false })`、包清单声明。
 - `test/client.test.js`（46 个用例）：浏览器端 bundle 注册（仅 `plugins.row.config`，不注册 `settings.section`）、草稿归一化与校验、React 表单渲染与保存载荷。
-- 当前 101 个用例全部通过。Host 侧已在 DSH 0.3.0-rc.4 上完成真实会话验证：提醒在达到阈值后注入，随后出现 `subagent` 调用；子代理会话未观察到注入。
+- 当前 119 个用例全部通过（Node 26 与 Node 24）。Host 侧已在 DSH 0.3.0-rc.4 上完成真实会话验证：提醒在达到阈值后注入，随后出现 `subagent` 调用；子代理会话未观察到注入。Timeline 写回同步已在真实会话中验证：`requireTimelineSync: gate` 下，子代理结算后注入同步提醒，待写回期间拒绝根代理新的 `subagent` 派发，成功调用 `timeline_tasks` 写回后放行。
 
 模块组成：
 
-- `lib/core.js`：纯状态机与配置归一化（含 volatile 配置解包，无 I/O，不依赖宿主）。
-- `lib/text.js`：内置提醒正文、拒绝理由模板与占位符替换。
+- `lib/core.js`：纯状态机与配置归一化（含 volatile 配置解包、`requireTimelineSync` 状态与判定，无 I/O，不依赖宿主）。
+- `lib/text.js`：内置提醒正文、拒绝理由模板、Timeline 写回同步提醒与拒绝理由模板，以及占位符替换。
 - `lib/host-runtime.js`：本地 `createUserMessage`、`deepFreeze` 等运行时适配。
 - `lib/schema.js`：基于 `@deepseek-ai/schemastery` 的配置 schema（除 `enabled` 外可热更新）。
 - `lib/index.js`：Host 入口，导出配置 schema，注册事件钩子并按配置决定是否注册门禁。
@@ -195,6 +210,7 @@ npm run pack     # npm pack --dry-run 预览发布内容
 - 默认豁免名单覆盖派发与协作工具、timeline 规划工具（`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`）与上下文压缩工具 `compress`，内置文案以 DSH 常用工具名为准；宿主新增派发或控制面工具时需要自行加入 `exemptTools`。DSH 内置的 `compact` 是用户斜杠命令而非模型工具，不在名单内。
 - 空数组 `exemptTools: []` 不被视为合法配置，会回退到默认名单；不支持「所有工具都计数」的用法。
 - 不自动创建子代理，不改变 DSH 工具可见性。
+- Timeline 写回同步依赖宿主向父代理投递 `subagent-settled` 通知，且只在该会话成功调用过 `timeline_tasks` 后生效；若模型不以 `timeline_tasks` 写回而通过文本答复，插件无法检测，gate 期间每轮可多次被拒，但被拒的派发不消耗主门禁的 `maxDeniesPerTurn` 配额（同步门禁不设每轮上限，只由成功写回或切换配置解除）。
 
 ## 许可证
 

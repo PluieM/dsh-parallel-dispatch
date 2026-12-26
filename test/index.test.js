@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPlugin, gateActive, SOURCE_KIND } from '../lib/index.js'
+import { createPlugin, gateActive, syncGateActive, SOURCE_KIND } from '../lib/index.js'
+import { TIMELINE_SYNC_SUMMARY } from '../lib/text.js'
 
 /** 构造记录监听器的最小 ctx 替身（waterfall：每个 listener 接收 (payload, next)）。 */
 function makeCtx() {
@@ -273,4 +274,200 @@ test('记录日志不抛出且 post-execute 不改写 decision 引用', async ()
   const out = await s.post(postPayload(exec('ops_bash')), {}, base)
   assert.equal(out, base)
   assert.equal(s.warns.length, 0)
+})
+
+
+/* ===================== Timeline 写回同步（requireTimelineSync） ===================== */
+
+const settledNotice = (id, sender = 'child-session-1') => ({
+  role: 'user', id, source: { kind: 'subagent-settled', form: 'notice', summary: '子代理已结束', senderSessionId: sender, stopReason: 'completed' },
+})
+/** 构造一条成功的 timeline_tasks 根代理调用结果（post 用）。 */
+const timelineTasksOk = (s) => s.post(postPayload(exec('timeline_tasks', { parent: {} }), { isError: false }))
+
+test('requireTimelineSync：enabled 且 gate 才注册 pre-execute（与主门禁独立）', () => {
+  assert.equal(syncGateActive({ enabled: true, requireTimelineSync: 'gate' }), true)
+  assert.equal(syncGateActive({ enabled: false, requireTimelineSync: 'gate' }), false)
+  assert.equal(syncGateActive({ enabled: true, requireTimelineSync: 'remind' }), false)
+  assert.equal(syncGateActive({ enabled: true, requireTimelineSync: 'off' }), false)
+  // 主模式 remind/off 时，仅同步 gate 也会注册 pre-execute
+  assert.equal(setup({ mode: 'remind', requireTimelineSync: 'gate' }).listeners.has('tools/pre-execute'), true)
+  assert.equal(setup({ mode: 'off', requireTimelineSync: 'gate' }).listeners.has('tools/pre-execute'), true)
+  // 主门禁 gate 但同步为 remind：注册来自主门禁
+  assert.equal(setup({ mode: 'gate', requireTimelineSync: 'remind' }).listeners.has('tools/pre-execute'), true)
+  // 两者都非 gate：不注册
+  assert.equal(setup({ mode: 'remind', requireTimelineSync: 'remind' }).listeners.has('tools/pre-execute'), false)
+  assert.equal(setup({ mode: 'gate', maxDeniesPerTurn: 0, requireTimelineSync: 'gate', enabled: false }).listeners.has('tools/pre-execute'), false)
+})
+
+test('默认 remind：成功用过 timeline_tasks 后收到 subagent-settled 通知，下一步注入同步提醒且只提醒一次', async () => {
+  const s = setup({})
+  await s.preStep(prePayload(1, [notice()]))
+  // 尚未用过 timeline_tasks：不提醒
+  let r = await s.preStep(prePayload(1, [notice(), settledNotice('st-1')]))
+  assert.equal(r.messages.length, 0, '未用过 timeline 不提醒')
+  await timelineTasksOk(s)
+  r = await s.preStep(prePayload(1, [settledNotice('st-2')]))
+  assert.equal(r.messages.length, 1)
+  const msg = r.messages[0]
+  assert.equal(msg.role, 'user')
+  assert.equal(msg.source.kind, SOURCE_KIND)
+  assert.equal(msg.source.form, 'notice')
+  assert.equal(msg.source.summary, TIMELINE_SYNC_SUMMARY)
+  assert.match(msg.content[0].text, /子代理完成提醒：本轮有 1 个子代理已结束，其结果尚未写回 Timeline。/)
+  assert.match(msg.content[0].text, /timeline_tasks/)
+  // 同一批已提醒一次：下一步不再提醒
+  r = await s.preStep(prePayload(1, [notice()]))
+  assert.equal(r.messages.length, 0)
+})
+
+test('多条通知累加 pending；同一批只提醒一次，不占主提醒配额（主提醒仍可注入）', async () => {
+  const s = setup({ thresholds: { workCalls: 1, steps: 1, cooldownSteps: 0 }, maxPromptsPerTurn: 1 })
+  await timelineTasksOk(s)
+  await s.post(postPayload(exec('ops_bash')))
+  // 同一批两条 settled -> pending=2；同时主提醒条件满足：两条通知同时注入
+  let r = await s.preStep(prePayload(1, [settledNotice('a', 'c-a'), settledNotice('b', 'c-b')]))
+  const syncMsgs = r.messages.filter((m) => m.source?.summary === TIMELINE_SYNC_SUMMARY)
+  const mainMsgs = r.messages.filter((m) => m.source?.kind === SOURCE_KIND && m.source.summary !== TIMELINE_SYNC_SUMMARY)
+  assert.equal(syncMsgs.length, 1, '同步提醒一条')
+  assert.equal(mainMsgs.length, 1, '主提醒一条（未被同步提醒占用配额）')
+  assert.match(syncMsgs[0].content[0].text, /有 2 个子代理已结束/)
+  assert.equal(syncMsgs[0].source.form, 'notice')
+  // 下一批再来一条 settled：pending=3, consumed=1 -> 再提醒一次（显示 3）
+  r = await s.preStep(prePayload(1, [settledNotice('c', 'c-c')]))
+  const again = r.messages.filter((m) => m.source?.summary === TIMELINE_SYNC_SUMMARY)
+  assert.equal(again.length, 1)
+  assert.match(again[0].content[0].text, /有 3 个子代理已结束/)
+  // 主提醒配额为 1，早已用尽：后续不再出现主提醒，但同步提醒仍独立
+  r = await s.preStep(prePayload(1, [settledNotice('d', 'c-d')]))
+  assert.equal(r.messages.filter((m) => m.source?.summary !== TIMELINE_SYNC_SUMMARY).length, 0)
+  assert.equal(r.messages.filter((m) => m.source?.summary === TIMELINE_SYNC_SUMMARY).length, 1)
+})
+
+test('成功调用 timeline_tasks 后清除 pending 与已消费计数：不再提醒，后续新结算重新提醒', async () => {
+  const s = setup({})
+  await timelineTasksOk(s)
+  let r = await s.preStep(prePayload(1, [settledNotice('s1')]))
+  assert.equal(r.messages.length, 1)
+  await timelineTasksOk(s)
+  r = await s.preStep(prePayload(1, [notice()]))
+  assert.equal(r.messages.length, 0, '写回后不再提醒')
+  // 新的结算通知到来：再次提醒
+  r = await s.preStep(prePayload(1, [settledNotice('s2')]))
+  assert.equal(r.messages.length, 1)
+  assert.match(r.messages[0].content[0].text, /有 1 个子代理已结束/)
+})
+
+test('失败的 timeline_tasks 不清除 pending（isError:true 仍提醒）', async () => {
+  const s = setup({})
+  await timelineTasksOk(s)
+  let r = await s.preStep(prePayload(1, [settledNotice('s1')]))
+  assert.equal(r.messages.length, 1)
+  // 先加第二次 pending 后再失败调用：不清除
+  r = await s.preStep(prePayload(1, [settledNotice('s2'), notice()]))
+  await s.post(postPayload(exec('timeline_tasks', { parent: {} }), { isError: true }))
+  // consumed=2, pending=2 -> 不再提醒（同批已提醒完）
+  r = await s.preStep(prePayload(1, [notice()]))
+  assert.equal(r.messages.length, 0)
+  // 新一批结算使 pending=3, consumed=2 -> 提醒（说明失败调用未清零）
+  r = await s.preStep(prePayload(1, [settledNotice('s3')]))
+  assert.equal(r.messages.length, 1)
+  assert.match(r.messages[0].content[0].text, /有 3 个子代理已结束/)
+})
+
+test('requireTimelineSync: off 不注入同步提醒；主提醒仍正常工作', async () => {
+  const s = setup({ requireTimelineSync: 'off', thresholds: { workCalls: 1, steps: 1, cooldownSteps: 0 } })
+  await timelineTasksOk(s)
+  await s.post(postPayload(exec('ops_bash')))
+  const r = await s.preStep(prePayload(1, [settledNotice('s1')]))
+  assert.equal(r.messages.filter((m) => m.source?.summary === TIMELINE_SYNC_SUMMARY).length, 0)
+  assert.equal(r.messages.length, 1, '主提醒仍注入')
+})
+
+test('子代理会话不注入同步提醒（即使消息含 settled）', async () => {
+  const s = setup({})
+  await timelineTasksOk(s)
+  const pay = { agent: child, turn: 2, messages: [settledNotice('s1')], signal: { aborted: false } }
+  const r = await s.preStep(pay)
+  assert.equal(r.messages.length, 0)
+})
+
+test('gate：待写回期间拒绝根代理新的 subagent / subagent_fork，理由含待写回数量与工具名', async () => {
+  const s = setup({ mode: 'remind', requireTimelineSync: 'gate' })
+  await timelineTasksOk(s)
+  // 尚无 pending：放行
+  let d = await s.pre({ name: 'subagent', callId: 'g0', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(d.kind, 'allow')
+  // 结算通知到达
+  await s.preStep(prePayload(2, [settledNotice('s1', 'c1'), settledNotice('s2', 'c2')]))
+  d = await s.pre({ name: 'subagent', callId: 'g1', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(d.kind, 'deny')
+  assert.match(d.reason, /有 2 个子代理已结束但结果尚未写回 Timeline，本次调用（subagent）被拒绝/)
+  assert.match(d.reason, /timeline_tasks/)
+  // 带命名空间的 subagent_fork 也被拒
+  const d2 = await s.pre({ name: 'tools.subagent_fork', callId: 'g2', agent: root, parent: { id: 1 }, signal: { aborted: false } })
+  assert.equal(d2.kind, 'deny')
+  assert.match(d2.reason, /subagent_fork/)
+  // 普通工具、验收所需工具、timeline_tasks 均放行
+  for (const [i, name] of ['ops_bash', 'ops_read', 'read', 'write', 'edit', 'timeline_tasks', 'timeline_pull'].entries()) {
+    const ok = await s.pre({ name, callId: 'ok' + i, agent: root, parent: { id: 2 }, signal: { aborted: false } })
+    assert.equal(ok.kind, 'allow', `${name} 不应被同步门禁拦截`)
+  }
+  // 子代理会话自己的 subagent 调用不拦
+  const childSub = await s.pre({ name: 'subagent', callId: 'c1', agent: child, parent: { id: 3 }, signal: { aborted: false } })
+  assert.equal(childSub.kind, 'allow')
+  // 成功写回后放行
+  await timelineTasksOk(s)
+  d = await s.pre({ name: 'subagent', callId: 'g3', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(d.kind, 'allow')
+})
+
+test('gate：失败的 timeline_tasks 不放行；被拒的 subagent 仍走到 post-execute 时不影响计数', async () => {
+  const s = setup({ mode: 'remind', requireTimelineSync: 'gate' })
+  await timelineTasksOk(s)
+  await s.preStep(prePayload(2, [settledNotice('s1')]))
+  const d = await s.pre({ name: 'subagent', callId: 'deny-1', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(d.kind, 'deny')
+  // 宿主在 deny 后仍会走到 post-execute（默认 accept, isError:true）：该被拒调用不置 dispatched、不清 pending
+  await s.post(postPayload(exec('subagent', { callId: 'deny-1' }), { isError: true }))
+  const again = await s.pre({ name: 'subagent', callId: 'deny-2', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(again.kind, 'deny', '被拒后仍未写回，再次派发仍被拒')
+  await s.post(postPayload(exec('timeline_tasks', { parent: {} }), { isError: true }))
+  const afterFail = await s.pre({ name: 'subagent', callId: 'deny-3', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(afterFail.kind, 'deny', '失败的 timeline_tasks 不放行')
+  await timelineTasksOk(s)
+  const ok = await s.pre({ name: 'subagent', callId: 'ok-1', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(ok.kind, 'allow')
+})
+
+test('gate 热更新：已注册 handler 实时读取配置，切出 gate 立即放行', async () => {
+  const cfg = { enabled: true, mode: 'remind', requireTimelineSync: 'gate' }
+  const s = setup({ get: () => cfg })
+  await timelineTasksOk(s)
+  await s.preStep(prePayload(1, [settledNotice('s1')]))
+  let d = await s.pre({ name: 'subagent', callId: 'h1', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(d.kind, 'deny')
+  cfg.requireTimelineSync = 'remind'
+  d = await s.pre({ name: 'subagent', callId: 'h2', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(d.kind, 'allow', '切到 remind 立即放行')
+  cfg.requireTimelineSync = 'gate'
+  cfg.enabled = false
+  d = await s.pre({ name: 'subagent', callId: 'h3', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(d.kind, 'allow')
+})
+
+test('主门禁 gate 与同步门禁可叠加：两者判定独立，同步门禁只拒派发类工具', async () => {
+  const s = setup({ mode: 'gate', maxDeniesPerTurn: 10, requireTimelineSync: 'gate' })
+  await timelineTasksOk(s)
+  await s.preStep(prePayload(1, [settledNotice('s1')]))
+  // 先让主门禁达到阈值：8 次普通调用
+  for (let i = 0; i < 8; i++) await s.post(postPayload(exec('ops_bash', { parent: {} })))
+  // 普通工具被主门禁拒绝（理由为主门禁模板）
+  const mainDeny = await s.pre({ name: 'ops_bash', callId: 'm1', agent: root, parent: { id: 1 }, signal: { aborted: false } })
+  assert.equal(mainDeny.kind, 'deny')
+  assert.match(mainDeny.reason, /未执行/)
+  // subagent 为主门禁豁免，但被同步门禁拒绝（理由为同步门禁模板）
+  const syncDeny = await s.pre({ name: 'subagent', callId: 'm2', agent: root, parent: undefined, signal: { aborted: false } })
+  assert.equal(syncDeny.kind, 'deny')
+  assert.match(syncDeny.reason, /尚未写回 Timeline/)
 })
