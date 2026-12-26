@@ -87,7 +87,7 @@ test('累计 8 次非豁免调用后，下一步 pre-step 注入 user-role notic
   assert.match(msg.content[0].text, /8/)
 })
 
-test('默认内置 notice 正文 ≤6 行、每行 ≤120 字，并保留下游 decision 其余字段', async () => {
+test('默认内置 notice 正文为 5 行、每行 ≤120 字，并保留下游 decision 其余字段', async () => {
   const s = setup()
   const base = { kind: 'enter', messages: [{ role: 'assistant', id: 'keep' }], extra: 'kept' }
   await s.preStep(prePayload(1, [notice()]), base)
@@ -98,7 +98,7 @@ test('默认内置 notice 正文 ≤6 行、每行 ≤120 字，并保留下游 
   assert.equal(r.messages[0].id, 'keep')
   const text = r.messages[1].content[0].text
   const lines = text.split('\n')
-  assert.ok(lines.length <= 6, `lines=${lines.length}`)
+  assert.equal(lines.length, 5, `lines=${lines.length}`)
   for (const line of lines) assert.ok(line.length <= 120, `line len ${line.length}: ${line}`)
 })
 
@@ -134,14 +134,14 @@ test('被拒绝调用在 post-execute 命中 deniedCallIds 后不增加 workCall
   assert.equal(denied.kind, 'deny')
   // 宿主的 tools/post-execute 仍会走到，默认 accept 且 isError=true
   await s.post(postPayload(exec('ops_bash', { callId: 'deny-call-1', parent: {} }), { isError: true }))
-  // 计数仍为 8：pre-step 提醒正文第一行应精确显示「本轮已执行 8 次」而非 9
+  // 计数仍为 8：pre-step 提醒正文第一行应精确显示「本轮已统计 8 次」而非 9
   const r = await s.preStep(prePayload(1, [notice()]))
   assert.equal(r.messages.length, 1)
-  assert.match(r.messages[0].content[0].text, /本轮已执行 8 次非派发工具调用/)
+  assert.match(r.messages[0].content[0].text, /本轮已统计 8 次非豁免工具调用/)
   // 同一 callId 第二次 post 不被跳过（已移出）——避免陈旧 id 永久抑制计数；随后提醒正文计数变为 9
   await s.post(postPayload(exec('ops_bash', { callId: 'deny-call-1', parent: {} }), { isError: true }))
   const r2 = await s.preStep(prePayload(1, [notice()]))
-  assert.match(r2.messages[0].content[0].text, /本轮已执行 9 次非派发工具调用/)
+  assert.match(r2.messages[0].content[0].text, /本轮已统计 9 次非豁免工具调用/)
 })
 
 test('成功派发后本轮不再提醒、不再门禁；失败的 subagent 与 team_task_create 不置 dispatched', async () => {

@@ -47,7 +47,7 @@ When all of the following hold, one user-role message is appended to `decision.m
 - at least `thresholds.cooldownSteps` steps have passed since the last reminder;
 - `workCalls >= thresholds.workCalls` or `steps >= thresholds.steps`.
 
-Message shape: `{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`, recursively frozen, with `summary` at most 120 characters. The built-in reminder text is six lines of Simplified Chinese (at most 120 characters each) covering the criteria, writing a clear plan before dispatching (optionally recorded with `timeline_tasks` / `team_task_create`), concurrent dispatch in one message, inheriting the default reasoning effort, passing `provider`, `model` and `reasoning_effort` together in one `subagent` call when adjusting effort is truly needed (`subagent_fork` has no such parameter), and the remaining reminder count.
+Message shape: `{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`, recursively frozen, with `summary` at most 120 characters. The built-in reminder text is five lines of Simplified Chinese (at most 120 characters each) covering the key points of AGENTS.md section 8 (diffing or reading ≥3 mutually independent files/modules, ≥2 independent lines of external evidence, a single line expected to need ≥8 tool calls, or ≥2 separable independent deliverables; hitting any one means dispatch by default), breaking down subtasks and acceptance criteria before dispatching (optionally recorded in timeline or team_task), dispatching concurrently in one message with `subagent` / `subagent_fork` and accepting each result on return, inheriting the configured child default reasoning effort (falling back to the parent when unconfigured; when an adjustment is truly needed, pass `provider`, `model` and `reasoning_effort` together in one `subagent` call — the built-in `subagent_fork` has none of these fields), exceptions limited to the section 8 list with the specific exception and reason stated in the first paragraph of the reply, and how many further reminders remain available this turn.
 
 ### Gate layer (`mode: gate`)
 
@@ -144,7 +144,7 @@ Default configuration ships in the bundle's `cordis.patch.yml` and can be overri
 | `maxPromptsPerTurn` | integer `1..10` | `2` | Maximum reminders injected per turn |
 | `maxDeniesPerTurn` | integer `0..10` | `3` | Maximum denies per turn; `0` disables the gate |
 | `exemptTools` | string[] | see below | Tools neither counted nor denied; empty or non-string arrays fall back to default |
-| `reminderText` | string | built-in Chinese template | Custom reminder body; `{{workCalls}}` `{{steps}}` `{{remaining}}` |
+| `reminderText` | string | built-in 5-line Chinese template | Custom reminder body; placeholders `{{workCalls}}` (non-exempt work calls this turn), `{{steps}}` (steps this turn), `{{remaining}}` (further reminders available after this one, not counting it) |
 | `denyReasonTemplate` | string | built-in three-part template | Custom deny reason; `{{workCalls}}` `{{steps}}` `{{tool}}` |
 
 Default `exemptTools`: `subagent`, `subagent_fork`, `list_agents`, `wait_agent`, `send_message`, `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update`, `skill`, `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `compress`.

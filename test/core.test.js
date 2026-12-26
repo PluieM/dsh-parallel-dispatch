@@ -266,7 +266,7 @@ test('decidePrompt 触发条件：阈值、冷却、上限、未派发、enabled
   assert.equal(hit.prompt, true)
   assert.equal(hit.remaining, 1)
   assert.match(hit.text, /8/)
-  assert.match(hit.text, /剩余提醒 1 次/)
+  assert.match(hit.text, /还可提醒 1 次/)
   assert.equal(hit.summary, REMINDER_SUMMARY)
   assert.ok(hit.summary.length <= 120)
   assert.equal(decidePrompt({ ...base, dispatched: true }, cfg).prompt, false)
@@ -287,7 +287,7 @@ test('提醒冷却与每轮上限（含 recordPrompt）', () => {
   const second = decidePrompt({ ...s, steps: 12 }, cfg)
   assert.equal(second.prompt, true)
   assert.equal(second.remaining, 0)
-  assert.match(second.text, /剩余提醒 0 次/)
+  assert.match(second.text, /还可提醒 0 次/)
   s = recordPrompt({ ...s, steps: 12 })
   assert.equal(s.promptsThisTurn, 2)
   assert.equal(decidePrompt({ ...s, steps: 20 }, cfg).prompt, false, '达到 maxPromptsPerTurn=2 上限')
@@ -302,13 +302,15 @@ test('自定义 reminderText 与占位符替换', () => {
   assert.equal(renderTemplate(123, {}), '')
 })
 
-test('内置提醒正文固定 6 行且每行 ≤120 字、含判据、计划、强度与下一步要素', () => {
+test('内置提醒正文固定 5 行且每行 ≤120 字、含判据、计划、强度与下一步要素', () => {
   const lines = DEFAULT_REMINDER_TEMPLATE.split('\n')
-  assert.equal(lines.length, 6, `行数 ${lines.length} 应为 6`)
+  assert.equal(lines.length, 5, `行数 ${lines.length} 应为 5`)
   for (const line of lines) assert.ok(line.length <= 120, `行长 ${line.length} 应 ≤120: ${line}`)
-  for (const kw of ['AGENTS.md', '≥3', '≥2', '≥8', '≥2', 'subagent', 'subagent_fork', 'team_task_create', '{{workCalls}}', '{{steps}}', '{{remaining}}', '派发前先写清计划', '目标、范围与验收标准', '同一条消息内并发派发', '逐项验收再合并', '默认继承宿主与父级设置', 'provider', 'model', 'reasoning_effort', '同一次调用', '不支持该参数', '例外']) {
+  for (const kw of ['AGENTS.md', '命中任一即默认派发', '≥3', '≥2', '单路预计 ≥8 次工具调用', '可拆出 ≥2 个独立产物', 'subagent', 'subagent_fork', '拆清子任务与验收标准', 'timeline', 'team_task', '同一条消息内并发派发', '逐项验收再合并', '已配置的子代理默认值', '未配置则继承父级', '同一次调用', 'provider', 'model', 'reasoning_effort', '内置 subagent_fork 无这三个字段', '第八节清单', '答复首段', '{{workCalls}}', '{{steps}}', '{{remaining}}']) {
     assert.ok(DEFAULT_REMINDER_TEMPLATE.includes(kw), `缺少要素 ${kw}`)
   }
+  assert.ok(!DEFAULT_REMINDER_TEMPLATE.includes('非派发工具调用'), '首行应使用「非豁免」口径')
+  assert.ok(DEFAULT_REMINDER_TEMPLATE.includes('还可提醒 {{remaining}} 次'), '末行应写成还可提醒，避免 remaining 不含本次的歧义')
 })
 
 test('decideDeny 条件与内置三段式 deny 文案', () => {
@@ -383,7 +385,7 @@ test('自定义 denyReasonTemplate 与占位符替换', () => {
 test('buildReminder 对空配置回退内置模板', () => {
   const text = buildReminder(null, { workCalls: 8, steps: 8, remaining: 1 })
   assert.ok(text.includes('8'))
-  assert.ok(text.includes('剩余提醒 1 次'))
+  assert.ok(text.includes('还可提醒 1 次'))
 })
 
 test('host-runtime.createUserMessage 返回冻结消息且 summary 截断 ≤120 字', () => {

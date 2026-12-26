@@ -47,7 +47,7 @@ flowchart LR
 - 距上次提醒至少经过 `thresholds.cooldownSteps` 步；
 - `workCalls >= thresholds.workCalls` 或 `steps >= thresholds.steps`。
 
-消息结构：`{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`，递归冻结，`summary` 不超过 120 字。内置提醒正文为 6 行中文（每行不超过 120 字），覆盖判据要点、派发前先写清计划（可记入 `timeline_tasks` / `team_task_create`）、同条消息并发派发、思考强度默认继承、确需调整时在 `subagent` 同一次调用中同时传 `provider`、`model`、`reasoning_effort`（`subagent_fork` 不支持该参数）以及本轮剩余提醒次数。
+消息结构：`{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`，递归冻结，`summary` 不超过 120 字。内置提醒正文为 5 行中文（每行不超过 120 字），覆盖 AGENTS.md 第八节判据要点（改动或通读 ≥3 个互不依赖文件/模块、≥2 路互不依赖外部取证、单路预计 ≥8 次工具调用、可拆出 ≥2 个独立产物；命中任一即默认派发）、派发前拆清子任务与验收标准（可记入 timeline 或 team_task）、`subagent` / `subagent_fork` 同条消息并发派发后逐项验收、思考强度默认沿用已配置的子代理默认值（未配置则继承父级；确需调整时用 `subagent` 同一次调用传入 `provider`、`model`、`reasoning_effort`，内置 `subagent_fork` 无这三个字段）、例外仅限第八节清单且须在答复首段说明所属例外及理由、以及本轮还可触发的提醒次数。
 
 ### 门禁层（`mode: gate`）
 
@@ -144,7 +144,7 @@ pnpm add dsh-parallel-dispatch@next
 | `maxPromptsPerTurn` | 整数 `1..10` | `2` | 每 turn 最多注入提醒次数 |
 | `maxDeniesPerTurn` | 整数 `0..10` | `3` | 每 turn 最多拒绝次数；`0` 等于关闭门禁 |
 | `exemptTools` | string[] | 见下 | 不计数也不拦截的工具；空数组或非字符串数组回退默认名单 |
-| `reminderText` | string | 内置中文模板 | 自定义提醒正文，`{{workCalls}}` `{{steps}}` `{{remaining}}` |
+| `reminderText` | string | 内置 5 行中文模板 | 自定义提醒正文；占位符 `{{workCalls}}`（本轮非豁免工作调用数）、`{{steps}}`（本轮步数）、`{{remaining}}`（本次之后本轮还可触发的提醒次数，不含本次） |
 | `denyReasonTemplate` | string | 内置三段式模板 | 自定义拒绝理由，`{{workCalls}}` `{{steps}}` `{{tool}}` |
 
 默认 `exemptTools`：`subagent`、`subagent_fork`、`list_agents`、`wait_agent`、`send_message`、`team_task_create`、`team_task_get`、`team_task_list`、`team_task_update`、`skill`、`ask_user_question`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`compress`。
