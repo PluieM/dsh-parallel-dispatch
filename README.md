@@ -47,7 +47,7 @@ flowchart LR
 - 距上次提醒至少经过 `thresholds.cooldownSteps` 步；
 - `workCalls >= thresholds.workCalls` 或 `steps >= thresholds.steps`。
 
-消息结构：`{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`，递归冻结，`summary` 不超过 120 字。内置提醒正文为 5 行中文，覆盖判据要点、四步派发方法与本轮剩余提醒次数。
+消息结构：`{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`，递归冻结，`summary` 不超过 120 字。内置提醒正文为 6 行中文（每行不超过 120 字），覆盖判据要点、派发前先写清计划（可记入 `timeline_tasks` / `team_task_create`）、同条消息并发派发、思考强度默认继承、确需调整时在 `subagent` 同一次调用中同时传 `provider`、`model`、`reasoning_effort`（`subagent_fork` 不支持该参数）以及本轮剩余提醒次数。
 
 ### 门禁层（`mode: gate`）
 

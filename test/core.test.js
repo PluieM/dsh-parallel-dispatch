@@ -302,11 +302,11 @@ test('自定义 reminderText 与占位符替换', () => {
   assert.equal(renderTemplate(123, {}), '')
 })
 
-test('内置提醒正文 ≤6 行且每行 ≤120 字、含判据与下一步要素', () => {
+test('内置提醒正文固定 6 行且每行 ≤120 字、含判据、计划、强度与下一步要素', () => {
   const lines = DEFAULT_REMINDER_TEMPLATE.split('\n')
-  assert.ok(lines.length <= 6, `行数 ${lines.length} 应 ≤6`)
+  assert.equal(lines.length, 6, `行数 ${lines.length} 应为 6`)
   for (const line of lines) assert.ok(line.length <= 120, `行长 ${line.length} 应 ≤120: ${line}`)
-  for (const kw of ['AGENTS.md', '≥3', '≥2', '≥8', '≥2', 'subagent', 'subagent_fork', 'team_task_create', '{{workCalls}}', '{{steps}}', '{{remaining}}', '何时扇出', '一次派几条', '回来核对', '例外']) {
+  for (const kw of ['AGENTS.md', '≥3', '≥2', '≥8', '≥2', 'subagent', 'subagent_fork', 'team_task_create', '{{workCalls}}', '{{steps}}', '{{remaining}}', '派发前先写清计划', '目标、范围与验收标准', '同一条消息内并发派发', '逐项验收再合并', '默认继承宿主与父级设置', 'provider', 'model', 'reasoning_effort', '同一次调用', '不支持该参数', '例外']) {
     assert.ok(DEFAULT_REMINDER_TEMPLATE.includes(kw), `缺少要素 ${kw}`)
   }
 })

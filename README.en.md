@@ -47,7 +47,7 @@ When all of the following hold, one user-role message is appended to `decision.m
 - at least `thresholds.cooldownSteps` steps have passed since the last reminder;
 - `workCalls >= thresholds.workCalls` or `steps >= thresholds.steps`.
 
-Message shape: `{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`, recursively frozen, with `summary` at most 120 characters. The built-in reminder text is five lines of Simplified Chinese covering the criteria, a four-step dispatch recipe and the remaining reminder count.
+Message shape: `{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`, recursively frozen, with `summary` at most 120 characters. The built-in reminder text is six lines of Simplified Chinese (at most 120 characters each) covering the criteria, writing a clear plan before dispatching (optionally recorded with `timeline_tasks` / `team_task_create`), concurrent dispatch in one message, inheriting the default reasoning effort, passing `provider`, `model` and `reasoning_effort` together in one `subagent` call when adjusting effort is truly needed (`subagent_fork` has no such parameter), and the remaining reminder count.
 
 ### Gate layer (`mode: gate`)
 
