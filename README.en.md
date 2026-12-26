@@ -63,11 +63,11 @@ The reason is a three-part message: factual counts, an immediately actionable di
 
 ## Installation
 
-Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`). Latest version: `0.1.1` ([npm](https://www.npmjs.com/package/dsh-parallel-dispatch)).
+Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`). Latest version: `0.1.2` ([npm](https://www.npmjs.com/package/dsh-parallel-dispatch)).
 
 ### Via the DSH plugin manager (recommended)
 
-Add the plugin from the DSH **Plugins** page (source: npm or a market), or call the plugin manager's `install_bundle` in a session with the package name `dsh-parallel-dispatch` (optionally pinned, e.g. `dsh-parallel-dispatch@0.1.1`). It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
+Add the plugin from the DSH **Plugins** page (source: npm or a market), or call the plugin manager's `install_bundle` in a session with the package name `dsh-parallel-dispatch` (optionally pinned, e.g. `dsh-parallel-dispatch@0.1.2`). It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
 
 ### Manual installation in a profile (npm)
 
@@ -92,7 +92,7 @@ pnpm add dsh-parallel-dispatch@next
 
 ### From source or a local tarball (development)
 
-1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.1.1.tgz`).
+1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.1.2.tgz`).
 2. In the target profile's `package.json`, add `"dsh-parallel-dispatch": "file:<absolute path to tarball or repository>"` under `dependencies`.
 3. Add `dsh-parallel-dispatch` to the `dsh.profile.bundles` array in the same file.
 4. Run `pnpm install` in the profile directory, then reload the profile or restart DSH.

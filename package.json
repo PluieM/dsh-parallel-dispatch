@@ -1,6 +1,6 @@
 {
   "name": "dsh-parallel-dispatch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "提高并行度：面向根代理的派发观测、user-role 提醒与可选 pre-execute 门禁 Host 插件",
   "type": "module",
   "main": "lib/index.js",

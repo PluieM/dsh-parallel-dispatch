@@ -63,11 +63,11 @@ flowchart LR
 
 ## 安装
 
-要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。当前最新版本：`0.1.1`（[npm](https://www.npmjs.com/package/dsh-parallel-dispatch)）。
+要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。当前最新版本：`0.1.2`（[npm](https://www.npmjs.com/package/dsh-parallel-dispatch)）。
 
 ### 通过 DSH 插件管理器（推荐）
 
-在 DSH 的**插件**页面添加插件（来源选 npm 或市场），或让会话中调用插件管理器的 `install_bundle`，目标填写包名 `dsh-parallel-dispatch`（可带版本号，如 `dsh-parallel-dispatch@0.1.1`）。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
+在 DSH 的**插件**页面添加插件（来源选 npm 或市场），或让会话中调用插件管理器的 `install_bundle`，目标填写包名 `dsh-parallel-dispatch`（可带版本号，如 `dsh-parallel-dispatch@0.1.2`）。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
 
 ### 在 profile 中手动安装（npm）
 
@@ -92,7 +92,7 @@ pnpm add dsh-parallel-dispatch@next
 
 ### 从源码或本地 tarball 安装（开发调试）
 
-1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.1.1.tgz`）。
+1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.1.2.tgz`）。
 2. 在目标 profile 的 `package.json` 的 `dependencies` 中加入 `"dsh-parallel-dispatch": "file:<tarball 或仓库的绝对路径>"`。
 3. 把 `dsh-parallel-dispatch` 加入同文件的 `dsh.profile.bundles` 数组。
 4. 在 profile 目录执行 `pnpm install`，然后重载 profile 或重启 DSH。
