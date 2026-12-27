@@ -157,13 +157,16 @@ test('modeHint 说明切到 gate 需重载或重拨行开关，切出 gate 立�
 })
 
 test('自定义文案提示写明默认模板与占位符', () => {
-  assert.match(bundle.UI_zh.reminderTextHint, /内置 5 行模板/)
+  assert.match(bundle.UI_zh.reminderTextHint, /内置 5 行通用模板/)
+  assert.ok(bundle.UI_zh.reminderTextHint.includes('不引用特定项目的 AGENTS.md'))
   for (const k of ['{{workCalls}}', '{{steps}}', '{{remaining}}']) assert.ok(bundle.UI_zh.reminderTextHint.includes(k))
-  assert.match(bundle.UI_en.reminderTextHint, /built-in 5-line template/)
+  assert.match(bundle.UI_en.reminderTextHint, /built-in 5-line generic template/)
   for (const k of ['{{workCalls}}', '{{steps}}', '{{remaining}}']) assert.ok(bundle.UI_en.reminderTextHint.includes(k))
-  assert.match(bundle.UI_zh.denyReasonTemplateHint, /内置三段式拒绝理由模板/)
+  assert.match(bundle.UI_zh.denyReasonTemplateHint, /内置三段式通用拒绝理由/) 
   for (const k of ['{{workCalls}}', '{{steps}}', '{{tool}}']) assert.ok(bundle.UI_zh.denyReasonTemplateHint.includes(k))
-  assert.match(bundle.UI_en.denyReasonTemplateHint, /built-in three-paragraph deny reason template/)
+  assert.match(bundle.UI_en.denyReasonTemplateHint, /built-in three-paragraph generic deny reason template/)
+  assert.match(bundle.UI_en.denyReasonTemplateHint, /generic/)
+  assert.match(bundle.UI_zh.denyReasonTemplateHint, /通用/)
   for (const k of ['{{workCalls}}', '{{steps}}', '{{tool}}']) assert.ok(bundle.UI_en.denyReasonTemplateHint.includes(k))
 })
 

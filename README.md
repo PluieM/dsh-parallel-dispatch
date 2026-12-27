@@ -9,7 +9,7 @@
 | 层 | 生效方式 | 默认 |
 |---|---|---|
 | 观测 | 监听 `agent/pre-step` 与 `tools/post-execute`，在内存中统计步数与工作调用数，不改变任何工具结果 | 开（`enabled: true`） |
-| 提醒 | 在 `agent/pre-step` 的决策末尾追加一条 user-role 通知，说明当前计数、判据与可执行的下一步 | 开（`mode: remind`） |
+| 提醒 | 在 `agent/pre-step` 的决策末尾追加一条 user-role 通知，说明当前计数、通用并行派发建议与可执行的下一步 | 开（`mode: remind`） |
 | 门禁 | 在 `tools/pre-execute` 对根代理的非豁免调用返回 `deny` 及可读理由，促使先派发子代理 | 关（`mode: gate` 才开） |
 | 写回同步 | 检测到子代理完成通知（`source.kind: subagent-settled`）后，提醒根代理验收并用 `timeline_tasks` 写回；可配置为写回前拒绝新的派发 | 提醒（`requireTimelineSync: remind`） |
 
@@ -48,7 +48,7 @@ flowchart LR
 - 距上次提醒至少经过 `thresholds.cooldownSteps` 步；
 - `workCalls >= thresholds.workCalls` 或 `steps >= thresholds.steps`。
 
-消息结构：`{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`，递归冻结，`summary` 不超过 120 字。内置提醒正文为 5 行中文（每行不超过 120 字），覆盖 AGENTS.md 第八节判据要点（改动或通读 ≥3 个互不依赖文件/模块、≥2 路互不依赖外部取证、单路预计 ≥8 次工具调用、可拆出 ≥2 个独立产物；命中任一即默认派发）、派发前拆清子任务与验收标准（可记入 timeline 或 team_task）、`subagent` / `subagent_fork` 同条消息并发派发后逐项验收、思考强度默认沿用已配置的子代理默认值（未配置则继承父级；确需调整时用 `subagent` 同一次调用传入 `provider`、`model`、`reasoning_effort`，内置 `subagent_fork` 无这三个字段）、例外仅限第八节清单且须在答复首段说明所属例外及理由、以及本轮还可触发的提醒次数。
+消息结构：`{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`，递归冻结，`summary` 不超过 120 字。内置提醒正文为 5 行中文（每行不超过 120 字），只给通用并行派发建议，不引用任何特定项目或特定版本的 `AGENTS.md`：先报本轮非豁免工作调用数与步数；建议在当前任务包含互不依赖、可分开推进的子任务（如改动多个独立文件、多路独立取证）时考虑拆分派发；派发前拆清子任务与验收标准（可记入 timeline 或 team_task），用 `subagent` / `subagent_fork` 在同一条消息内并发派发并逐项验收；思考强度默认沿用已配置的子代理默认值（未配置则继承父级；确需调整时用 `subagent` 同一次调用传入 `provider`、`model`、`reasoning_effort`，内置 `subagent_fork` 无这三个字段）；是否派发及例外以当前项目规则为准，未派发时请说明原因，并附本轮还可触发的提醒次数。内置拒绝理由同样不列举具体判据或例外清单，只说明不适合并行派发时（如高度耦合、需连续上下文、信息不足，或项目规则另有规定）须说明原因。
 
 ### 门禁层（`mode: gate`）
 
@@ -60,7 +60,7 @@ flowchart LR
 - 本轮尚未派发，且 `workCalls >= thresholds.workCalls`；
 - 本轮拒绝次数尚未达到 `maxDeniesPerTurn`。
 
-拒绝理由为三段式：当前计数事实、可立即执行的派发动作、例外情形与「本次调用未执行」。达到每 turn 拒绝上限后自动放行，仅保留提醒层，避免反复撞墙。
+拒绝理由为三段式：当前计数事实、可立即执行的评估与派发建议、不适用时须说明原因（以当前项目规则为准）并声明「本次调用未执行」。达到每 turn 拒绝上限后自动放行，仅保留提醒层，避免反复撞墙。
 
 ### 子代理完成后写回 Timeline（`requireTimelineSync`）
 
@@ -74,11 +74,11 @@ flowchart LR
 
 ## 安装
 
-要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。当前最新版本：`0.2.0`（[npm](https://www.npmjs.com/package/dsh-parallel-dispatch)）。
+要求 Node.js `>=22.19.0`，DSH `>=0.3.0-rc.4 <0.4.0`（见 `package.json` 的 `engines`）。当前最新版本：`0.2.1`（[npm](https://www.npmjs.com/package/dsh-parallel-dispatch)）。
 
 ### 通过 DSH 插件管理器（推荐）
 
-在 DSH 的**插件**页面添加插件（来源选 npm 或市场），或让会话中调用插件管理器的 `install_bundle`，目标填写包名 `dsh-parallel-dispatch`（可带版本号，如 `dsh-parallel-dispatch@0.2.0`）。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
+在 DSH 的**插件**页面添加插件（来源选 npm 或市场），或让会话中调用插件管理器的 `install_bundle`，目标填写包名 `dsh-parallel-dispatch`（可带版本号，如 `dsh-parallel-dispatch@0.2.1`）。安装后默认启用；按宿主是否开启热重载，立即生效或重启后生效。
 
 ### 在 profile 中手动安装（npm）
 
@@ -103,7 +103,7 @@ pnpm add dsh-parallel-dispatch@next
 
 ### 从源码或本地 tarball 安装（开发调试）
 
-1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.2.0.tgz`）。
+1. 在本仓库执行 `npm pack` 生成 tarball（例如 `dsh-parallel-dispatch-0.2.1.tgz`）。
 2. 在目标 profile 的 `package.json` 的 `dependencies` 中加入 `"dsh-parallel-dispatch": "file:<tarball 或仓库的绝对路径>"`。
 3. 把 `dsh-parallel-dispatch` 加入同文件的 `dsh.profile.bundles` 数组。
 4. 在 profile 目录执行 `pnpm install`，然后重载 profile 或重启 DSH。
@@ -175,7 +175,7 @@ pnpm add dsh-parallel-dispatch@next
 ## 与其它插件共存
 
 - 多个插件同时使用 `tools/pre-execute` 时按加载顺序组成 waterfall。若与其它派发类门禁插件同时启用，建议只保留一个为 `gate`，其余设为 `remind`。
-- 提醒正文与拒绝理由中的阈值、例外清单是静态文本；若调整了工作区规则或阈值配置，请同步更新对应文案配置。
+- 内置提醒与拒绝理由是不绑定具体项目规则的通用文本：其中出现的计数来自真实状态，但「何时该派发、哪些情形可例外」由当前项目的 `AGENTS.md` 或等效规则自行决定，插件不解析也不强制其中某一条。若你的项目规则有具体判据、阈值或例外清单并希望提醒逐条呈现，请在 `reminderText` / `denyReasonTemplate` 中自行填写；`thresholds.*` 调整时内置文本只反映计数、不含阈值数字，无需同步改文案。
 
 ## 开发与测试
 
@@ -204,7 +204,7 @@ npm run pack     # npm pack --dry-run 预览发布内容
 
 ## 已知限制
 
-- 插件不解析任务语义，无法判断「是否真的存在可并行的子任务」；它只是基于计数提醒并给出门禁，例外判断仍由模型与用户负责。
+- 插件不解析任务语义，无法判断「是否真的存在可并行的子任务」；它只是基于计数提醒并给出门禁，例外判断仍由模型与用户负责。内置文案是通用建议，不引用任何特定版本的 `AGENTS.md`、其章节编号、数值判据或例外清单；如果你的工作区规则有特殊要求，请通过自定义文案配置。
 - 统计只看当前会话的内存状态，不跨会话、不落盘。
 - 门禁只按 `workCalls` 阈值触发，不按 `steps`；门禁触发后若模型仍不派发，每 turn 达到 `maxDeniesPerTurn` 即放行，属于教学式纠正而非硬阻断。
 - 默认豁免名单覆盖派发与协作工具、timeline 规划工具（`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`）与上下文压缩工具 `compress`，内置文案以 DSH 常用工具名为准；宿主新增派发或控制面工具时需要自行加入 `exemptTools`。DSH 内置的 `compact` 是用户斜杠命令而非模型工具，不在名单内。

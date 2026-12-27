@@ -9,7 +9,7 @@ On long tasks that benefit from parallel work, a root agent often keeps calling 
 | Layer | How it works | Default |
 |---|---|---|
 | Observe | Listens to `agent/pre-step` and `tools/post-execute` and keeps step and work-call counts in memory; never changes tool results | On (`enabled: true`) |
-| Remind | Appends a user-role notice to the `agent/pre-step` decision with current counts, criteria and a concrete next step | On (`mode: remind`) |
+| Remind | Appends a user-role notice to the `agent/pre-step` decision with current counts, general parallel-dispatch suggestions and a concrete next step | On (`mode: remind`) |
 | Gate | Returns `deny` plus a readable reason from `tools/pre-execute` for non-exempt root-agent calls, pushing toward a dispatch first | Off (only in `mode: gate`) |
 | Write-back sync | After a subagent settlement notice (`source.kind: subagent-settled`), reminds the root agent to verify results and write them back with `timeline_tasks`; can optionally deny new dispatches until written back | Remind (`requireTimelineSync: remind`) |
 
@@ -48,7 +48,7 @@ When all of the following hold, one user-role message is appended to `decision.m
 - at least `thresholds.cooldownSteps` steps have passed since the last reminder;
 - `workCalls >= thresholds.workCalls` or `steps >= thresholds.steps`.
 
-Message shape: `{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`, recursively frozen, with `summary` at most 120 characters. The built-in reminder text is five lines of Simplified Chinese (at most 120 characters each) covering the key points of AGENTS.md section 8 (diffing or reading ≥3 mutually independent files/modules, ≥2 independent lines of external evidence, a single line expected to need ≥8 tool calls, or ≥2 separable independent deliverables; hitting any one means dispatch by default), breaking down subtasks and acceptance criteria before dispatching (optionally recorded in timeline or team_task), dispatching concurrently in one message with `subagent` / `subagent_fork` and accepting each result on return, inheriting the configured child default reasoning effort (falling back to the parent when unconfigured; when an adjustment is truly needed, pass `provider`, `model` and `reasoning_effort` together in one `subagent` call — the built-in `subagent_fork` has none of these fields), exceptions limited to the section 8 list with the specific exception and reason stated in the first paragraph of the reply, and how many further reminders remain available this turn.
+Message shape: `{ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'parallel-dispatch', form: 'notice', summary } }`, recursively frozen, with `summary` at most 120 characters. The built-in reminder text is five lines of Simplified Chinese (at most 120 characters each) and gives general parallel-dispatch advice only, without citing any specific project or version of `AGENTS.md`: it reports non-exempt work calls and steps this turn; suggests considering splitting work when the current task contains independent, separable subtasks (such as changing multiple independent files or gathering several lines of evidence); asks to break down subtasks and acceptance criteria before dispatching (optionally recorded in timeline or team_task), dispatch concurrently in one message with `subagent` / `subagent_fork` and accept each result on return; notes that reasoning effort inherits the configured child default (falling back to the parent when unconfigured; when an adjustment is truly needed, pass `provider`, `model` and `reasoning_effort` together in one `subagent` call — the built-in `subagent_fork` has none of these fields); and states that whether to dispatch and which exceptions apply are governed by the current project rules, asking for a reason when not dispatching, followed by how many further reminders remain available this turn. The built-in deny reason likewise lists no specific criteria or exception list; it only says that a task unsuited to parallel dispatch (for example tightly coupled, needing continuous context, lacking information, or otherwise covered by project rules) should be explained in the reply.
 
 ### Gate layer (`mode: gate`)
 
@@ -60,7 +60,7 @@ A call receives `{ kind: 'deny', reason }` when all of the following hold:
 - nothing has been dispatched this turn and `workCalls >= thresholds.workCalls`;
 - denies this turn are below `maxDeniesPerTurn`.
 
-The reason is a three-part message: factual counts, an immediately actionable dispatch instruction, and the exception list plus a statement that this call was not executed. Once the per-turn deny limit is reached, calls are allowed again and only reminders remain, avoiding a loop of repeated denials.
+The reason is a three-part message: factual counts, an immediately actionable evaluation and dispatch suggestion, and a note that an unsuited task should be explained (governed by the current project rules) plus a statement that this call was not executed. Once the per-turn deny limit is reached, calls are allowed again and only reminders remain, avoiding a loop of repeated denials.
 
 ### Write back to Timeline after subagents finish (`requireTimelineSync`)
 
@@ -74,11 +74,11 @@ Only a successful (`result.isError !== true`) `timeline_tasks` call clears the p
 
 ## Installation
 
-Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`). Latest version: `0.2.0` ([npm](https://www.npmjs.com/package/dsh-parallel-dispatch)).
+Requires Node.js `>=22.19.0` and DSH `>=0.3.0-rc.4 <0.4.0` (see `engines` in `package.json`). Latest version: `0.2.1` ([npm](https://www.npmjs.com/package/dsh-parallel-dispatch)).
 
 ### Via the DSH plugin manager (recommended)
 
-Add the plugin from the DSH **Plugins** page (source: npm or a market), or call the plugin manager's `install_bundle` in a session with the package name `dsh-parallel-dispatch` (optionally pinned, e.g. `dsh-parallel-dispatch@0.2.0`). It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
+Add the plugin from the DSH **Plugins** page (source: npm or a market), or call the plugin manager's `install_bundle` in a session with the package name `dsh-parallel-dispatch` (optionally pinned, e.g. `dsh-parallel-dispatch@0.2.1`). It is enabled by default after installation and takes effect immediately or after a restart depending on host hot-reload support.
 
 ### Manual installation in a profile (npm)
 
@@ -103,7 +103,7 @@ pnpm add dsh-parallel-dispatch@next
 
 ### From source or a local tarball (development)
 
-1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.2.0.tgz`).
+1. Run `npm pack` in this repository to produce a tarball (for example `dsh-parallel-dispatch-0.2.1.tgz`).
 2. In the target profile's `package.json`, add `"dsh-parallel-dispatch": "file:<absolute path to tarball or repository>"` under `dependencies`.
 3. Add `dsh-parallel-dispatch` to the `dsh.profile.bundles` array in the same file.
 4. Run `pnpm install` in the profile directory, then reload the profile or restart DSH.
@@ -175,7 +175,7 @@ Invalid values fall back to defaults per field and never prevent the plugin from
 ## Interoperability
 
 - Multiple plugins using `tools/pre-execute` form a waterfall in load order. If another dispatch-oriented gate plugin is enabled, keep only one of them in `gate` mode and set the rest to `remind`.
-- Thresholds and exception lists in the reminder and deny texts are static strings; when workspace guidelines or threshold config change, update the text fields accordingly.
+- The built-in reminder and deny texts are generic and not tied to any specific project rule set: counts in them come from real state, but when to dispatch and which exceptions apply are left to the current project's `AGENTS.md` or equivalent rules; the plugin neither parses nor enforces any particular clause. If your project rules define concrete criteria, thresholds or exception lists that you want spelled out in reminders, provide them via `reminderText` / `denyReasonTemplate`; the built-in text contains no threshold numbers, so changing `thresholds.*` needs no text update.
 
 ## Development and testing
 
@@ -204,7 +204,7 @@ Modules:
 
 ## Known limitations
 
-- The plugin does not parse task semantics and cannot tell whether parallelizable subtasks actually exist; it only counts, reminds and optionally denies. Exception decisions remain with the model and the user.
+- The plugin does not parse task semantics and cannot tell whether parallelizable subtasks actually exist; it only counts, reminds and optionally denies. Exception decisions remain with the model and the user. The built-in texts are generic advice and cite no particular `AGENTS.md` version, section number, numeric criteria or exception list; if your workspace rules differ, customize the texts in the plugin configuration page.
 - Counters are in-memory per session only; nothing is persisted or shared across sessions.
 - The gate triggers on the `workCalls` threshold only, not on `steps`; if the model still does not dispatch, calls are allowed again after `maxDeniesPerTurn`, so this is corrective guidance rather than a hard block.
 - The default exempt list covers dispatch and collaboration tools, the timeline planning tools (`timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`) and the context-compression tool `compress`; built-in text targets common DSH tool names. If the host adds new dispatch or control-plane tools, add them to `exemptTools` yourself. DSH's built-in `compact` is a user slash command, not a model tool, so it is not in the list.

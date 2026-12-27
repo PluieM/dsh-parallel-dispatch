@@ -308,15 +308,22 @@ test('自定义 reminderText 与占位符替换', () => {
   assert.equal(renderTemplate(123, {}), '')
 })
 
-test('内置提醒正文固定 5 行且每行 ≤120 字、含判据、计划、强度与下一步要素', () => {
+test('内置提醒正文固定 5 行且每行 ≤120 字、为通用并行派发建议、不引用特定工作区规则', () => {
   const lines = DEFAULT_REMINDER_TEMPLATE.split('\n')
   assert.equal(lines.length, 5, `行数 ${lines.length} 应为 5`)
   for (const line of lines) assert.ok(line.length <= 120, `行长 ${line.length} 应 ≤120: ${line}`)
-  for (const kw of ['AGENTS.md', '命中任一即默认派发', '≥3', '≥2', '单路预计 ≥8 次工具调用', '可拆出 ≥2 个独立产物', 'subagent', 'subagent_fork', '拆清子任务与验收标准', 'timeline', 'team_task', '同一条消息内并发派发', '逐项验收再合并', '已配置的子代理默认值', '未配置则继承父级', '同一次调用', 'provider', 'model', 'reasoning_effort', '内置 subagent_fork 无这三个字段', '第八节清单', '答复首段', '{{workCalls}}', '{{steps}}', '{{remaining}}']) {
+  for (const kw of ['并行派发提醒', '非豁免工具调用', '互不依赖、可分开推进的子任务', '改动多个独立文件', '多路独立取证', '可考虑拆分为并行子任务后派发', 'subagent', 'subagent_fork', '拆清子任务与验收标准', 'timeline', 'team_task', '同一条消息内并发派发', '逐项验收再合并', '已配置的子代理默认值', '未配置则继承父级', '同一次调用', 'provider', 'model', 'reasoning_effort', '内置 subagent_fork 无这三个字段', '以当前项目规则为准', '未派发时请说明原因', '{{workCalls}}', '{{steps}}', '{{remaining}}']) {
     assert.ok(DEFAULT_REMINDER_TEMPLATE.includes(kw), `缺少要素 ${kw}`)
   }
   assert.ok(!DEFAULT_REMINDER_TEMPLATE.includes('非派发工具调用'), '首行应使用「非豁免」口径')
   assert.ok(DEFAULT_REMINDER_TEMPLATE.includes('还可提醒 {{remaining}} 次'), '末行应写成还可提醒，避免 remaining 不含本次的歧义')
+  // 不绑定某一特定版本的 AGENTS.md：不含文件/章节引用、本地数值判据或本地例外清单原文
+  for (const local of ['AGENTS.md', '第八节', '命中任一即默认派发', '≥3 个互不依赖文件', '单路预计 ≥8 次工具调用', '至少 8 次工具调用', '同一文件内高耦合', '必须连续上下文才能推进的调试', '总工作量不足 2 次工具调用', '派发所需信息尚未取得']) {
+    assert.ok(!DEFAULT_REMINDER_TEMPLATE.includes(local), `不应含特定工作区措辞 ${local}`)
+  }
+  assert.ok(!/第[一二三四五六七八九十]+节/.test(DEFAULT_REMINDER_TEMPLATE), '不应引用具体章节')
+  assert.ok(REMINDER_SUMMARY.length <= 120)
+  for (const local of ['AGENTS.md', '第八节', '命中任一即默认派发']) assert.ok(!REMINDER_SUMMARY.includes(local), `摘要不应含 ${local}`)
 })
 
 test('decideDeny 条件与内置三段式 deny 文案', () => {
@@ -328,8 +335,18 @@ test('decideDeny 条件与内置三段式 deny 文案', () => {
   assert.match(d.reason, /next|下一步/)
   const denyLines = DEFAULT_DENY_TEMPLATE.split('\n')
   assert.equal(denyLines.length, 3)
-  assert.ok(d.reason.includes('同一文件内高耦合的纯改动、必须连续上下文才能推进的调试、总工作量不足 2 次工具调用、派发所需信息尚未取得'))
+  assert.ok(d.reason.includes('若当前任务不适合并行派发'))
+  assert.match(d.reason, /项目规则另有规定/)
+  assert.match(d.reason, /请在回复中说明原因/)
   assert.ok(d.reason.endsWith('本次调用（ops_bash）未执行。'))
+  // 不绑定特定版本的 AGENTS.md 判据/例外清单；项目差异通过 denyReasonTemplate 覆盖
+  for (const local of ['AGENTS.md', '第八节', '例外清单', '同一文件内高耦合', '总工作量不足 2 次工具调用', '派发所需信息尚未取得']) {
+    assert.ok(!DEFAULT_DENY_TEMPLATE.includes(local), `内置拒绝理由不应含特定工作区措辞 ${local}`)
+  }
+  // 自定义模板仍完全覆盖内置通用文案
+  const custom = decideDeny(ready, normalizeConfig({ mode: 'gate', denyReasonTemplate: '按项目规则：{{tool}} 已拦截（{{workCalls}}/{{steps}}）' }), execOf('ops_bash'))
+  assert.equal(custom.deny, true)
+  assert.equal(custom.reason, '按项目规则：ops_bash 已拦截（8/9）')
   assert.equal(decideDeny({ ...ready, dispatched: true }, cfg, execOf('ops_bash')).deny, false)
   assert.equal(decideDeny({ ...ready, workCalls: 7 }, cfg, execOf('ops_bash')).deny, false)
   assert.equal(decideDeny({ ...ready, deniedCount: 3 }, cfg, execOf('ops_bash')).deny, false, '达上限放行')

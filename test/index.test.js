@@ -101,6 +101,8 @@ test('默认内置 notice 正文为 5 行、每行 ≤120 字，并保留下游 
   const lines = text.split('\n')
   assert.equal(lines.length, 5, `lines=${lines.length}`)
   for (const line of lines) assert.ok(line.length <= 120, `line len ${line.length}: ${line}`)
+  assert.ok(!text.includes('AGENTS.md'), '默认提醒不应引用特定工作区文件')
+  assert.ok(!text.includes('第八节'), '默认提醒不应引用特定章节')
 })
 
 test('子代理会话永不注入、永不计数、永不拒绝', async () => {
@@ -124,8 +126,10 @@ test('顶层 run_code 容器不计数且 gate 永不拒绝；PTC 嵌套非豁免
   assert.equal(denied.kind, 'deny')
   assert.match(denied.reason, /8 次/)
   assert.match(denied.reason, /本次调用（tools\.ops_bash）未执行/)
-  assert.match(denied.reason, /派发所需信息尚未取得/)
+  assert.match(denied.reason, /若当前任务不适合并行派发/)
+  assert.match(denied.reason, /项目规则另有规定/)
   assert.match(denied.reason, /subagent/)
+  assert.ok(!denied.reason.includes('AGENTS.md'), '内置拒绝理由不应引用特定工作区文件')
 })
 
 test('被拒绝调用在 post-execute 命中 deniedCallIds 后不增加 workCalls 且移出集合', async () => {
